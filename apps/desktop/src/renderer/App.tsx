@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import { useLiveState } from './api';
 import { Ticker } from './components/Widgets';
+import { api } from './api';
 import { Dashboard } from './pages/Dashboard';
 import { Placeholder } from './pages/Placeholder';
+import { PositionsPage } from './pages/Positions';
+import { ScannerPage } from './pages/Scanner';
 import { SettingsPage } from './pages/Settings';
 
-export type Page = 'dashboard' | 'positions' | 'feed' | 'history' | 'settings';
+export type Page = 'dashboard' | 'scanner' | 'positions' | 'feed' | 'history' | 'settings';
 
 const NAV: { id: Page; icon: string; label: string; milestone?: string }[] = [
   { id: 'dashboard', icon: '📊', label: 'Dashboard' },
-  { id: 'positions', icon: '🎯', label: 'Positionen', milestone: 'M2' },
+  { id: 'scanner', icon: '🔭', label: 'Scanner' },
+  { id: 'positions', icon: '🎯', label: 'Positionen' },
   { id: 'feed', icon: '⚡', label: 'Live-Feed', milestone: 'M3' },
   { id: 'history', icon: '📜', label: 'Verlauf', milestone: 'M5' },
   { id: 'settings', icon: '⚙️', label: 'Einstellungen' },
@@ -17,10 +21,12 @@ const NAV: { id: Page; icon: string; label: string; milestone?: string }[] = [
 
 const STATE_LABEL = { stopped: '😴 Bot schläft', running: '🟢 Bot jagt', paused: '⏸ Bot pausiert' } as const;
 
+
 export function App() {
   const [page, setPage] = useState<Page>('dashboard');
   const [live, patch] = useLiveState();
   const mode = live.health?.mode ?? 'PAPER';
+  const openCount = live.positions.filter((p) => p.status === 'open').length;
 
   return (
     <div className="shell">
@@ -37,6 +43,8 @@ export function App() {
             <button key={n.id} className={`nav-item${page === n.id ? ' active' : ''}`} onClick={() => setPage(n.id)}>
               <span className="ico" aria-hidden>{n.icon}</span>
               <span className="grow">{n.label}</span>
+              {n.id === 'positions' && openCount > 0 && <span className="nav-tag hot">{openCount}</span>}
+              {n.id === 'scanner' && (live.bot?.observing ?? 0) > 0 && <span className="nav-tag">{live.bot?.observing}</span>}
               {n.milestone && <span className="nav-tag">{n.milestone}</span>}
             </button>
           ))}
@@ -53,7 +61,7 @@ export function App() {
         <header className="topbar">
           <h1>{NAV.find((n) => n.id === page)?.icon} {NAV.find((n) => n.id === page)?.label}</h1>
           <div className="topbar-right">
-            <span className="chip">{STATE_LABEL[live.health?.state ?? 'stopped']}</span>
+            <span className="chip">{STATE_LABEL[live.bot?.state ?? live.health?.state ?? 'stopped']}</span>
             <span className={`badge ${mode === 'LIVE' ? 'badge-live' : 'badge-paper'}`} title={mode === 'PAPER' ? 'Simulierter Handel – kein echtes Geld' : 'Echter Handel'}>
               {mode === 'LIVE' ? '🔥 LIVE' : '📄 PAPER'}
             </span>
@@ -63,9 +71,8 @@ export function App() {
         {page === 'dashboard' && <Ticker overview={live.mainWallet} />}
         {page === 'dashboard' && <Dashboard live={live} goToSettings={() => setPage('settings')} />}
         {page === 'settings' && <SettingsPage live={live} onSettings={(s) => patch({ settings: s })} />}
-        {page === 'positions' && (
-          <Placeholder icon="🎯" title="Offene Positionen" milestone="M2" text="Positionen mit Einstieg, PnL, Stop- und TP-Leveln sowie „Jetzt verkaufen“ folgen mit dem Paper-Trading." />
-        )}
+        {page === 'scanner' && <ScannerPage live={live} onStart={() => void api.botCommand('start')} />}
+        {page === 'positions' && <PositionsPage live={live} />}
         {page === 'feed' && <Placeholder icon="⚡" title="Live-Feed" milestone="M3" text="„Bought $TOKEN – 0,2 SOL“ / „Sold $TOKEN – +35 %“ mit Grund, Zeit und Solscan-Link." />}
         {page === 'history' && <Placeholder icon="📜" title="Verlauf" milestone="M5" text="Abgeschlossene Trades mit Filtern und CSV-Export inklusive EUR-Werten (Steuer)." />}
       </main>

@@ -1,6 +1,6 @@
 # MemeRadar – PLAN.md (Meilenstein M0)
 
-Stand: 01.12.2026 · Status: **M0 freigegeben · M1 fertig, wartet auf Freigabe**
+Stand: 01.12.2026 · Status: **M0, M1 freigegeben · Design-Update · M2 fertig, wartet auf Freigabe**
 
 > **Wichtig vorab:** Diese App automatisiert hochriskanten Handel. Die
 > Recherche unten zeigt: Die große Mehrheit der Memecoin-Käufer verliert Geld,
@@ -619,6 +619,38 @@ Exit-Orders haben im Rate-Limiter immer Vorrang.
 | **M6** | NSIS-Installer (electron-builder), Fuses, Autostart, Updatestrategie, README (Setup, Keys, Sicherheit), Feinschliff | Installer auf Windows 10/11 getestet (durch dich bzw. Windows-CI) |
 
 ---
+
+### 7.1 Umsetzungsstand M2 (01.12.2026)
+
+**Umgesetzt:**
+
+- Discovery über den PumpPortal-Stream (eine Verbindung, Reconnect). Fallback ist Jupiter `toptrending/5m`, ab
+  dem Curve-Experiment zusätzlich `recent`.
+- Features: Jupiter Tokens V2 ist die Hauptquelle (eindeutige Trader und Netto-Käufer in 5 Min, organische
+  Käufer, Organic Score, Holder-Veränderung, Audit inkl. `devMints`/`devMigrations`). Dazu kommen DexScreener
+  (Reserven, Liquidität, Kursänderungen) und RugCheck (Top-Holder ohne Pool-Konten, Insider, LP, Extensions,
+  `creatorBalance`).
+- Filter (Stufen: gratis → RugCheck → Quote), Score mit Aufschlüsselung, Kostenmodell.
+- RiskGuard mit `ApprovedOrder`, Exit-Regeln netto nach Kosten, Paper-Executor mit echten Jupiter-Quotes.
+- Persistenz, Turnier mit 3 Strategien, UI-Seiten Scanner und Positionen sowie Turnier und letzte Trades im
+  Dashboard.
+
+**Abweichungen und Lücken (bewusst, für spätere Meilensteine):**
+
+- **Kein RPC-`logsSubscribe`-Feed:** WebSocket-Traffic bei Helius kostet Credits, und Jupiter und DexScreener
+  liefern dieselben Signale per Polling günstiger. Kann für schnellere Exits in M4 ergänzt werden.
+- **„Supply der ersten 20 Käufer“** (MemeTrans) ist noch nicht berechnet. Dafür braucht es den Trade-Stream ab
+  dem Launch. Die Infrastruktur (PumpPortal `subscribeTokenTrade` mit Key) steht, die Auswertung folgt.
+  Ersatzweise wirken der Insider-Filter (RugCheck) und der Bundle-Graduation-Filter.
+- **Smart Money:** Das Gewicht bleibt ohne Wirkung (`n/a`), bis eine selbst verifizierte Watchlist existiert
+  (M5, Analytics).
+- **Strategie-Parameter** sind in der UI nur einsehbar, das Bearbeiten über neue Paper-Konfigurationen kommt
+  in M5.
+- **Notfall-Exit bei Dev-Verkauf** braucht den Creator-Trade-Stream und folgt mit derselben Erweiterung. Der
+  Liquiditäts-Notausstieg ist aktiv.
+- Der PumpPortal-Stream konnte in der Entwicklungsumgebung nicht live getestet werden (der Proxy lässt keine
+  WebSockets durch). Getestet ist er gegen einen lokalen WebSocket-Server, der Live-Test erfolgt auf dem PC
+  des Nutzers.
 
 ## 8. Risiken und Gegenmaßnahmen
 

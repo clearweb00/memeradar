@@ -9,7 +9,11 @@ import {
   WS_AUTH_PREFIX,
   WS_PROTOCOL,
   type ApiError,
+  type BotStatus,
+  type Candidate,
   type Health,
+  type Position,
+  type TradeEvent,
   type HistoryRange,
   type Settings,
   type WalletHistory,
@@ -29,7 +33,7 @@ export class ApiRequestError extends Error {
 let connPromise: ReturnType<typeof window.memeradar.getConnection> | null = null;
 const connection = () => (connPromise ??= window.memeradar.getConnection());
 
-async function call<T>(method: 'GET' | 'PUT', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<T> {
   const c = await connection();
   const res = await fetch(`${c.baseUrl}${API_PREFIX}${path}`, {
     method,
@@ -53,6 +57,22 @@ export const api = {
   setMainWallet: (address: string) => call<Settings>('PUT', '/settings/main-wallet', { address }),
   mainWallet: (refresh = false) => call<WalletOverview>('GET', `/wallets/main${refresh ? '?refresh=1' : ''}`),
   mainWalletHistory: (range: HistoryRange) => call<WalletHistory>('GET', `/wallets/main/history?range=${range}`),
+  botStatus: () => call<BotStatus>('GET', '/bot/status'),
+  botCommand: (command: 'start' | 'pause' | 'stop') => call<BotStatus>('POST', '/bot/command', { command }),
+  candidates: (limit = 200) => call<Candidate[]>('GET', `/bot/candidates?limit=${limit}`),
+  positions: (limit = 200) => call<Position[]>('GET', `/bot/positions?limit=${limit}`),
+  trades: (limit = 100) => call<TradeEvent[]>('GET', `/bot/trades?limit=${limit}`),
+  sellPosition: (id: number) => call<Position>('POST', `/bot/positions/${id}/sell`, {}),
+};
+
+const upsert = <T extends { id: number }>(list: T[], item: T, cap: number): T[] => {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i >= 0) {
+    const copy = list.slice();
+    copy[i] = item;
+    return copy;
+  }
+  return [item, ...list].slice(0, cap);
 };
 
 export interface LiveState {
@@ -60,11 +80,24 @@ export interface LiveState {
   health: Health | null;
   settings: Settings | null;
   mainWallet: WalletOverview | null;
+  bot: BotStatus | null;
+  candidates: Candidate[];
+  positions: Position[];
+  trades: TradeEvent[];
 }
 
 /** Subscribes to the core's event stream with automatic reconnect. */
 export function useLiveState(): [LiveState, (patch: Partial<LiveState>) => void] {
-  const [state, setState] = useState<LiveState>({ connected: false, health: null, settings: null, mainWallet: null });
+  const [state, setState] = useState<LiveState>({
+    connected: false,
+    health: null,
+    settings: null,
+    mainWallet: null,
+    bot: null,
+    candidates: [],
+    positions: [],
+    trades: [],
+  });
   const patch = (p: Partial<LiveState>) => setState((s) => ({ ...s, ...p }));
   const stopped = useRef(false);
 
@@ -76,8 +109,15 @@ export function useLiveState(): [LiveState, (patch: Partial<LiveState>) => void]
 
     const loadInitial = async () => {
       try {
-        const [settings, health] = await Promise.all([api.settings(), api.health()]);
-        patch({ settings, health });
+        const [settings, health, bot, candidates, positions, trades] = await Promise.all([
+          api.settings(),
+          api.health(),
+          api.botStatus(),
+          api.candidates(),
+          api.positions(),
+          api.trades(),
+        ]);
+        patch({ settings, health, bot, candidates, positions, trades });
         if (settings.mainWalletAddress) patch({ mainWallet: await api.mainWallet().catch(() => null) });
       } catch {
         /* core not reachable yet; stream reconnect retries */
@@ -100,6 +140,19 @@ export function useLiveState(): [LiveState, (patch: Partial<LiveState>) => void]
         if (ev.type === 'hello') patch({ health: ev.data });
         else if (ev.type === 'wallet.main') patch({ mainWallet: ev.data });
         else if (ev.type === 'settings') patch({ settings: ev.data });
+        else if (ev.type === 'bot.status') {
+          const bot = ev.data;
+          setState((s) => ({ ...s, bot, health: s.health ? { ...s.health, state: bot.state, mode: bot.mode } : s.health }));
+        } else if (ev.type === 'candidate') {
+          const c = ev.data;
+          setState((s) => ({ ...s, candidates: upsert(s.candidates, c, 300) }));
+        } else if (ev.type === 'position') {
+          const p = ev.data;
+          setState((s) => ({ ...s, positions: upsert(s.positions, p, 300) }));
+        } else if (ev.type === 'trade') {
+          const t = ev.data;
+          setState((s) => ({ ...s, trades: upsert(s.trades, t, 300) }));
+        }
       };
       ws.onclose = () => {
         patch({ connected: false });

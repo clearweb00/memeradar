@@ -58,3 +58,22 @@ export function avatarColor(seed: string): string {
   for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return `hsl(${h % 360} 70% 62%)`;
 }
+
+const sol = nf({ maximumFractionDigits: 4, minimumFractionDigits: 2 });
+export const fmtSol = (v: number | null | undefined) => (v == null ? '–' : `${sol.format(v)} SOL`);
+export const fmtSignedSol = (v: number | null | undefined) =>
+  v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${sol.format(Math.abs(v))} SOL`;
+export function fmtPriceSol(v: number | null | undefined): string {
+  if (v == null) return '–';
+  return nf({ maximumSignificantDigits: 4 }).format(v);
+}
+export function fmtAgo(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '–';
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} Min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} Std ${Math.floor((s % 3600) / 60)} Min`;
+  return `${Math.floor(s / 86400)} T`;
+}
+export const fmtClock = (iso: string) =>
+  new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });

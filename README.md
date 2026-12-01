@@ -13,7 +13,8 @@ Solana-Memecoins. Architektur, Strategie-Recherche, Risiken und Meilensteine: si
 |---|---|
 | M0 Plan + API-Check | ✅ |
 | M1 Gerüst, Hauptwallet read-only, Guthaben (USD/EUR) | ✅ |
-| M2 Datenfeed, Scanner, Filter, Score (Paper) | offen |
+| Design: Memecoin-Style, Balance-Grafiken | ✅ |
+| M2 Datenfeed, Scanner, Filter, Score, Paper-Trading | ✅ (wartet auf Freigabe) |
 | M3 Charts, Live-Feed, Benachrichtigungen | offen |
 | M4 Bot-Wallet + Ausführung | offen |
 | M5 Analytics, Backtest, Turnier | offen |
@@ -49,6 +50,27 @@ geloggt und nur an den jeweiligen Dienst gesendet.
 | Zweiter RPC (Failover) | Ausfallsicherheit | beliebiger Anbieter | empfohlen |
 | Jupiter API-Key | Preise, Token-Daten, später Swaps | https://developers.jup.ag/portal | empfohlen (ohne Key: 30 statt 60 Anfragen/Min) |
 | PumpPortal API-Key | Trade-Streams (ab M2) | https://pumpportal.fun | ab M2 |
+
+## Bot (Paper-Modus)
+
+Im Dashboard **🚀 Start** drücken. Der Bot handelt ausschließlich im **PAPER-Modus** mit virtuellen Wallets
+(10 SOL je Strategie). Was er tut:
+
+1. **Discovery:** PumpPortal-Stream (Migrationen) und Jupiter „Trending 5 Min“ jede Minute (Fallback).
+2. **Beobachtung:** Jupiter-Token-Daten (eindeutige Trader, Netto-Käufer, Holder, Organic Score, Creator-Historie)
+   und DexScreener-Pooldaten alle 15 s.
+3. **Filter & Score:** Authorities, Liquidität, Parabolik, Bundle-Graduation, Holder-Konzentration, Dev-/Insider-Anteil,
+   Token-2022-Extensions, LP, RugCheck, Verkaufs-Test (echte Jupiter-Quotes) – Details pro Token auf der Seite
+   **🔭 Scanner** (anklicken).
+4. **RiskGuard** prüft jeden Kauf (Budget, Positionsgröße, max. Positionen/Exposure, Tagesverlust-Limit → Auto-Stopp,
+   Cooldown, Datenalter, Price Impact). Verkäufe werden nie durch Budget-Limits blockiert.
+5. **Paper-Fills** aus echten Jupiter-Quotes nach simulierter Latenz, inkl. Gebühren, Netzwerkkosten und simulierter
+   Fehlschläge.
+6. **Exits** alle 10 s: Stop-Loss, Take-Profit-Leiter, Trailing-Stop, Time-Stop, Notausstieg bei Liquiditätsabfall
+   oder Datenausfall – auch bei pausiertem/gestopptem Bot.
+
+Drei Strategien laufen parallel als **Turnier** (Basis, Konservativ, Trend); „Curve (Experiment)“ ist aus. Alle
+Startwerte sind Hypothesen (siehe PLAN.md §3/§5).
 
 ## Sicherheit
 

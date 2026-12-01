@@ -234,6 +234,13 @@ describe('BotEngine (paper)', () => {
     expect(env.engine.summary(env.strategy).halted).toContain('Tagesverlust');
   });
 
+  it('runs discovery immediately on start (no manual tick)', async () => {
+    const env = setup();
+    env.engine.command('start');
+    for (let i = 0; i < 50 && env.store.candidates(10).length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(env.store.candidates(10).length).toBeGreaterThan(0);
+  });
+
   it('manual sell closes a position', async () => {
     const env = setup();
     await enter(env);

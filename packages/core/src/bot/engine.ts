@@ -78,7 +78,8 @@ export class BotEngine {
   private obs = new Map<string, Observation>();
   private timers: ReturnType<typeof setInterval>[] = [];
   private monitorTimer: ReturnType<typeof setInterval> | null = null;
-  private busy = { observe: false, monitor: false, discovery: false };
+  private busy = { observe: false, monitor: false };
+  private discoveryInflight: Promise<void> | null = null;
   private solUsd: { value: number | null; at: number } = { value: null, at: 0 };
   private sources: Record<string, { ok: boolean; detail: string }> = {};
   private readonly t: EngineTimings;
@@ -110,14 +111,16 @@ export class BotEngine {
 
   command(cmd: 'start' | 'pause' | 'stop'): BotStatus {
     if (cmd === 'start' && this.state !== 'running') {
-      if (this.state === 'stopped') {
+      const wasStopped = this.state === 'stopped';
+      // Set the state first: the ticks below check it.
+      this.state = 'running';
+      if (wasStopped) {
         this.startedAt = this.now();
         this.d.feed?.start();
         this.timers.push(setInterval(() => void this.discoveryTick(), this.t.discoveryMs));
         this.timers.push(setInterval(() => void this.observeTick(), this.t.observeMs));
         void this.discoveryTick();
       }
-      this.state = 'running';
     } else if (cmd === 'pause' && this.state === 'running') {
       this.state = 'paused'; // keeps observing (data collection), no new entries
     } else if (cmd === 'stop' && this.state !== 'stopped') {
@@ -189,10 +192,18 @@ export class BotEngine {
     if (o.open.size > 0) this.obs.set(token.mint, o);
   }
 
-  async discoveryTick(): Promise<void> {
-    if (this.busy.discovery || this.state === 'stopped') return;
-    this.busy.discovery = true;
-    try {
+  /** One discovery round. Concurrent callers share the in-flight round. */
+  discoveryTick(): Promise<void> {
+    if (this.state === 'stopped') return Promise.resolve();
+    if (this.discoveryInflight) return this.discoveryInflight;
+    this.discoveryInflight = this.runDiscovery().finally(() => {
+      this.discoveryInflight = null;
+    });
+    return this.discoveryInflight;
+  }
+
+  private async runDiscovery(): Promise<void> {
+    {
       const wantCurve = this.d.strategies.some((s) => s.enabled && s.universe === 'curve');
       const wantMigrated = this.d.strategies.some((s) => s.enabled && s.universe === 'migrated');
       const trending = await this.d.jupiter.category('toptrending', '5m', 50).catch((err: unknown) => {
@@ -217,8 +228,6 @@ export class BotEngine {
       }
       await this.refreshSolPrice();
       this.d.emit({ type: 'bot.status', data: this.status() });
-    } finally {
-      this.busy.discovery = false;
     }
   }
 

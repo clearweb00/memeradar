@@ -3,18 +3,29 @@ import type { WalletOverview } from '@memeradar/shared';
 import { api, type LiveState } from '../api';
 import { ValueChart } from '../components/ValueChart';
 import { AllocationBar, Delta, Movers, TokenAvatar, tokenLabel } from '../components/Widgets';
-import { fmtAmount, fmtEur, fmtEurShort, fmtPrice, fmtSignedEur, fmtTime, fmtUsd, shortAddr } from '../format';
-
-const LATER = 'Kommt mit Meilenstein M2 (Paper-Trading)';
+import type { BotStatus, TradeEvent } from '@memeradar/shared';
+import { fmtAmount, fmtClock, fmtEur, fmtEurShort, fmtPrice, fmtSignedEur, fmtSignedSol, fmtSol, fmtTime, fmtUsd, shortAddr } from '../format';
 
 export function Dashboard({ live, goToSettings }: { live: LiveState; goToSettings: () => void }) {
   const w = live.mainWallet;
   const hasWallet = Boolean(live.settings?.mainWalletAddress);
 
+  const bot = live.bot;
+  const enabled = bot?.strategies.filter((x) => x.enabled) ?? [];
+  const pnlToday = enabled.reduce((a, x) => a + x.todaySol, 0);
+  const pnlTotal = enabled.reduce((a, x) => a + x.equitySol - x.startSol, 0);
+  const botCards = (
+    <div className="grid grid-2">
+      <TournamentCard bot={bot} />
+      <TradesCard trades={live.trades} />
+    </div>
+  );
+
   if (!hasWallet) {
     return (
       <div className="stack">
-        <BotControls />
+        <BotControls bot={bot} />
+        {botCards}
         <section className="card card-glow cta">
           <div className="big">🐸</div>
           <h1>gm! Noch keine Hauptwallet hinterlegt</h1>
@@ -30,7 +41,7 @@ export function Dashboard({ live, goToSettings }: { live: LiveState; goToSetting
 
   return (
     <div className="stack">
-      <BotControls />
+      <BotControls bot={bot} />
 
       <div className="grid grid-hero">
         <section className="card card-glow">
@@ -54,9 +65,16 @@ export function Dashboard({ live, goToSettings }: { live: LiveState; goToSetting
           <Tile icon="◎" label="SOL-Bestand" value={w ? `${fmtAmount(w.sol.ui)} SOL` : '…'} sub={w ? <>1 SOL = {fmtPrice(w.prices.solUsd)} <Delta pct={w.sol.change24hPct} /></> : ''} />
           <Tile icon="🪙" label="Tokens" value={w ? String(w.tokens.length) : '…'} sub={w ? `${w.tokens.filter((t) => t.usdValue !== null).length} mit Preis` : ''} />
           <Tile icon="🤖" label="Bot-Wallet" value="–" sub="Einrichtung ab M4" />
-          <Tile icon="📊" label="PnL heute / gesamt" value="– / –" sub="ab M2 (Paper)" />
+          <Tile
+            icon="📊"
+            label="Paper-PnL heute / gesamt"
+            value={bot ? `${fmtSignedSol(pnlToday)}` : '–'}
+            sub={bot ? <>gesamt {fmtSignedSol(pnlTotal)} · {enabled.length} Strategien</> : 'Bot nicht verbunden'}
+          />
         </div>
       </div>
+
+      {botCards}
 
       {w && (
         <div className="grid grid-2">
@@ -82,19 +100,105 @@ export function Dashboard({ live, goToSettings }: { live: LiveState; goToSetting
   );
 }
 
-function BotControls() {
+function BotControls({ bot }: { bot: BotStatus | null }) {
+  const [busy, setBusy] = useState(false);
+  const state = bot?.state ?? 'stopped';
+  const send = async (c: 'start' | 'pause' | 'stop') => {
+    setBusy(true);
+    try {
+      await api.botCommand(c);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const label = state === 'running' ? '🟢 Läuft – scannt und handelt (Paper)' : state === 'paused' ? '⏸ Pausiert – beobachtet weiter, kauft nicht' : '😴 Gestoppt';
   return (
     <section className="card row between">
       <div>
-        <h2 style={{ margin: 0 }}>🎛️ Bot-Steuerung</h2>
-        <div className="muted small">PAPER ist Standard. LIVE erst nach bestandenem Freigabe-Gate (≥ 100 Paper-Trades mit positiver Expectancy).</div>
+        <h2 style={{ margin: 0 }}>🎛️ Bot-Steuerung · <span className="muted">{label}</span></h2>
+        <div className="muted small">
+          {bot ? `${bot.observing} in Beobachtung · 24h: ${bot.counters.seen} gesehen, ${bot.counters.bought} gekauft, ${bot.counters.rejected} verworfen` : 'Core nicht verbunden'}
+          {' · '}PAPER ist Standard, LIVE erst nach Freigabe-Gate.
+        </div>
       </div>
       <div className="row gap">
-        <button className="btn btn-primary" disabled title={LATER}>🚀 Start</button>
-        <button className="btn" disabled title={LATER}>⏸ Pause</button>
-        <button className="btn" disabled title={LATER}>⏹ Stopp</button>
-        <button className="btn btn-danger" disabled title="Kommt mit M4">🛑 Not-Aus</button>
+        <button className="btn btn-primary" disabled={busy || !bot || state === 'running'} onClick={() => void send('start')}>🚀 Start</button>
+        <button className="btn" disabled={busy || state !== 'running'} onClick={() => void send('pause')}>⏸ Pause</button>
+        <button className="btn" disabled={busy || state === 'stopped'} onClick={() => void send('stop')}>⏹ Stopp</button>
+        <button className="btn btn-danger" disabled title="Kommt mit M4 (LIVE): stoppt sofort und verkauft optional alles">🛑 Not-Aus</button>
       </div>
+    </section>
+  );
+}
+
+function TournamentCard({ bot }: { bot: BotStatus | null }) {
+  const rows = bot?.strategies ?? [];
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>🏁 Strategie-Turnier (Paper)</h2>
+        <span className="small faint">Startwerte = Hypothesen</span>
+      </div>
+      <table className="table compact">
+        <thead>
+          <tr>
+            <th>Strategie</th>
+            <th className="num">Equity</th>
+            <th className="num">PnL</th>
+            <th className="num">Trades</th>
+            <th className="num">Winrate</th>
+            <th className="num">Ø/Trade</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((s) => (
+            <tr key={s.id} className={s.enabled ? '' : 'dim'} title={s.description}>
+              <td>
+                <strong>{s.name}</strong>
+                <div className="small faint">{!s.enabled ? 'deaktiviert' : s.halted ? `⛔ ${s.halted}` : `${s.openPositions} offen`}</div>
+              </td>
+              <td className="num">{fmtSol(s.equitySol)}</td>
+              <td className="num">{fmtSignedSol(s.equitySol - s.startSol)}</td>
+              <td className="num">{s.closedTrades}</td>
+              <td className="num">{s.winRate === null ? '–' : `${Math.round(s.winRate * 100)} %`}</td>
+              <td className="num">{s.expectancySol === null ? '–' : fmtSignedSol(s.expectancySol)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="small faint" style={{ marginBottom: 0 }}>
+        LIVE-Freigabe erst nach ≥ 100 Paper-Trades einer eingefrorenen Konfiguration mit positiver Expectancy nach Kosten.
+      </p>
+    </section>
+  );
+}
+
+function TradesCard({ trades }: { trades: TradeEvent[] }) {
+  const rows = trades.slice(0, 8);
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>⚡ Letzte Trades</h2>
+        <span className="small faint">📄 Paper</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="muted">Noch keine Trades. Starte den Bot – gekauft wird nur, wenn wirklich alle Checks grün sind. 🐸</p>
+      ) : (
+        <div className="movers">
+          {rows.map((t) => (
+            <div key={t.id} className="mover" title={t.reason}>
+              <TokenAvatar symbol={t.symbol ?? t.mint.slice(0, 4)} />
+              <div>
+                <div className="nm">
+                  {t.side === 'buy' ? '🟢 Bought' : '🔴 Sold'} ${t.symbol ?? t.mint.slice(0, 4)} – {t.side === 'buy' ? fmtSol(t.solAmount) : t.pnlPct !== null ? `${t.pnlPct >= 0 ? '+' : ''}${t.pnlPct.toFixed(0)} %` : fmtSol(t.solAmount)}
+                </div>
+                <div className="sub">{fmtClock(t.ts)} · {t.reason}</div>
+              </div>
+              {t.side === 'sell' ? <Delta pct={t.pnlPct} pill /> : <span className="note">{fmtSol(t.solAmount)}</span>}
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
