@@ -13,7 +13,7 @@ import { FxService } from './market/fx.js';
 import { JupiterDataClient } from './market/jupiter.js';
 import { endpointLabel, RpcPool, type RpcEndpoint } from './solana/rpcPool.js';
 import { Db } from './store/db.js';
-import { FxRepo, SettingsRepo, TokenMetaRepo, WalletSnapshotRepo } from './store/repos.js';
+import { FxRepo, SettingsRepo, TokenMetaRepo, WalletSnapshotRepo, WalletValueHistoryRepo } from './store/repos.js';
 import { MainWalletService } from './wallet/mainWalletService.js';
 import { WalletReader } from './wallet/walletReader.js';
 
@@ -87,6 +87,7 @@ export function createCore(opts: CoreOptions): Core {
     reader,
     settings: settingsRepo,
     snapshots: new WalletSnapshotRepo(db),
+    history: new WalletValueHistoryRepo(db),
     logger: logger.child({ mod: 'main-wallet' }),
     refreshIntervalMs: config.wallet.refreshIntervalMs,
     minManualRefreshMs: config.wallet.minManualRefreshMs,
@@ -125,6 +126,7 @@ export function createCore(opts: CoreOptions): Core {
         if (refresh || !mainWallet.overview) return mainWallet.refresh(refresh);
         return mainWallet.overview;
       },
+      mainWalletHistory: (range) => mainWallet.history(range),
     },
   });
 

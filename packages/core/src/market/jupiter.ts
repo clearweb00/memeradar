@@ -25,6 +25,10 @@ export const PriceV3Schema = z.record(
   }),
 );
 export type PriceV3 = z.infer<typeof PriceV3Schema>;
+export interface PriceInfo {
+  usdPrice: number;
+  change24hPct: number | null;
+}
 
 export const TokenInfoSchema = z.looseObject({
   id: z.string(),
@@ -77,11 +81,11 @@ export class JupiterDataClient {
   }
 
   /**
-   * USD prices (mint -> usdPrice). Tokens without a reliable price are absent.
+   * USD prices (mint -> { usdPrice, change24hPct }). Tokens without a reliable price are absent.
    * Batches fail independently; throws only if every batch failed.
    */
-  async prices(mints: string[], priority = Priority.Background): Promise<Map<string, number>> {
-    const out = new Map<string, number>();
+  async prices(mints: string[], priority = Priority.Background): Promise<Map<string, PriceInfo>> {
+    const out = new Map<string, PriceInfo>();
     const batches = chunk([...new Set(mints)], PRICE_V3_MAX_IDS);
     let failures = 0;
     let lastErr: unknown;
@@ -98,7 +102,13 @@ export class JupiterDataClient {
           ...(this.opts.fetchFn ? { fetchFn: this.opts.fetchFn } : {}),
         });
         for (const [mint, p] of Object.entries(res)) {
-          if (typeof p.usdPrice === 'number' && Number.isFinite(p.usdPrice) && p.usdPrice >= 0) out.set(mint, p.usdPrice);
+          if (typeof p.usdPrice !== 'number' || !Number.isFinite(p.usdPrice) || p.usdPrice < 0) continue;
+          const ch = p.priceChange24h;
+          out.set(mint, {
+            usdPrice: p.usdPrice,
+            // > -100 % keeps the "previous value" computation finite.
+            change24hPct: typeof ch === 'number' && Number.isFinite(ch) && ch > -100 ? ch : null,
+          });
         }
       } catch (err) {
         failures++;

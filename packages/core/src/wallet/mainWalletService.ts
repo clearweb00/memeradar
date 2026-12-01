@@ -2,13 +2,18 @@
  * Keeps the read-only main wallet overview fresh (periodic + manual refresh)
  * and notifies listeners (API stream) on every update.
  */
-import { validateMainWalletInput, type WalletOverview } from '@memeradar/shared';
+import { validateMainWalletInput, type HistoryRange, type WalletHistory, type WalletOverview } from '@memeradar/shared';
 import type { Logger } from '../infra/logger.js';
-import type { SettingsRepo, WalletSnapshotRepo } from '../store/repos.js';
+import type { SettingsRepo, WalletSnapshotRepo, WalletValueHistoryRepo } from '../store/repos.js';
 import type { WalletReader } from './walletReader.js';
 
 export const SETTING_MAIN_WALLET = 'mainWalletAddress';
-const SNAPSHOT_EVERY_MS = 15 * 60_000;
+const SNAPSHOT_EVERY_MS = 60 * 60_000;
+const RANGE_MS: Record<Exclude<HistoryRange, 'all'>, number> = {
+  '24h': 24 * 3600_000,
+  '7d': 7 * 24 * 3600_000,
+  '30d': 30 * 24 * 3600_000,
+};
 
 export class MainWalletService {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -23,6 +28,7 @@ export class MainWalletService {
       reader: WalletReader;
       settings: SettingsRepo;
       snapshots: WalletSnapshotRepo;
+      history: WalletValueHistoryRepo;
       logger: Logger;
       refreshIntervalMs: number;
       minManualRefreshMs: number;
@@ -72,6 +78,21 @@ export class MainWalletService {
     this.timer = null;
   }
 
+  /** Recorded value series of the main wallet (bucketed for the chart). */
+  history(range: HistoryRange): WalletHistory {
+    const addr = this.address;
+    if (!addr) throw Object.assign(new Error('NO_MAIN_WALLET'), { code: 'NO_MAIN_WALLET' });
+    const to = (this.deps.now ?? Date.now)();
+    const from = range === 'all' ? (this.deps.history.firstTs(addr) ?? to) : to - RANGE_MS[range];
+    const points = this.deps.history.series(addr, from, to).map((p) => ({
+      t: Math.floor(p.ts / 1000),
+      usd: p.usd,
+      eur: p.eur,
+      sol: p.sol,
+    }));
+    return { address: addr, range, points };
+  }
+
   /** Refreshes the overview. Manual refreshes are throttled; concurrent calls share one request. */
   async refresh(manual: boolean): Promise<WalletOverview> {
     const addr = this.address;
@@ -86,6 +107,9 @@ export class MainWalletService {
         const o = await this.deps.reader.overview(addr);
         this.current = o;
         this.lastRefreshAt = now;
+        if (o.totals.usd !== null) {
+          this.deps.history.record(addr, { ts: now, usd: o.totals.usd, eur: o.totals.eur, sol: o.sol.ui });
+        }
         if (now - this.lastSnapshotAt >= SNAPSHOT_EVERY_MS) {
           this.deps.snapshots.insert('main', o);
           this.lastSnapshotAt = now;

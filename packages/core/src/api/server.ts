@@ -14,13 +14,16 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import {
   API_PREFIX,
+  HistoryRangeSchema,
   SetMainWalletRequestSchema,
   WS_AUTH_PREFIX,
   WS_PROTOCOL,
   type ApiErrorCode,
   type Health,
   type Settings,
+  type HistoryRange,
   type StreamEvent,
+  type WalletHistory,
   type WalletOverview,
 } from '@memeradar/shared';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -33,6 +36,7 @@ export interface ApiHandlers {
   settings(): Settings;
   setMainWallet(address: string): Promise<Settings>;
   mainWallet(refresh: boolean): Promise<WalletOverview | undefined>;
+  mainWalletHistory(range: HistoryRange): WalletHistory;
 }
 
 export class HttpError extends Error {
@@ -168,6 +172,11 @@ export class ApiServer {
           const overview = await h.mainWallet(url.searchParams.get('refresh') === '1');
           if (!overview) throw new HttpError(404, 'NO_MAIN_WALLET', 'Keine Hauptwallet hinterlegt');
           return this.json(res, 200, overview);
+        }
+        case `GET ${API_PREFIX}/wallets/main/history`: {
+          const range = HistoryRangeSchema.safeParse(url.searchParams.get('range') ?? '24h');
+          if (!range.success) throw new HttpError(400, 'BAD_REQUEST', 'Ungültiger Zeitraum');
+          return this.json(res, 200, h.mainWalletHistory(range.data));
         }
         default:
           throw new HttpError(404, 'NOT_FOUND', 'Unbekannter Endpunkt');

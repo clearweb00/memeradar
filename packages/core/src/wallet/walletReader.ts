@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { Logger } from '../infra/logger.js';
 import { Priority } from '../infra/rateLimiter.js';
 import type { FxService } from '../market/fx.js';
-import type { JupiterDataClient, TokenInfo } from '../market/jupiter.js';
+import type { JupiterDataClient, PriceInfo, TokenInfo } from '../market/jupiter.js';
 import type { RpcPool } from '../solana/rpcPool.js';
 import type { TokenMetaRepo } from '../store/repos.js';
 
@@ -43,6 +43,32 @@ export function rawToUi(raw: string, decimals: number): number {
   const int = padded.slice(0, -decimals);
   const frac = padded.slice(-decimals);
   return Number(`${int}.${frac}`);
+}
+
+/**
+ * Value change over 24 h if the CURRENT holdings had been held all day:
+ * previous value = value / (1 + pct/100). Positions without 24 h data are
+ * treated as unchanged. Returns nulls if no position has data.
+ */
+export function change24hAtCurrentHoldings(items: { value: number | null; pct: number | null }[]): {
+  usd: number | null;
+  pct: number | null;
+} {
+  let now = 0;
+  let before = 0;
+  let any = false;
+  for (const { value, pct } of items) {
+    if (value === null) continue;
+    now += value;
+    if (pct === null) {
+      before += value;
+    } else {
+      any = true;
+      before += value / (1 + pct / 100);
+    }
+  }
+  if (!any || before <= 0) return { usd: null, pct: null };
+  return { usd: now - before, pct: ((now - before) / before) * 100 };
 }
 
 export interface WalletReaderDeps {
@@ -116,7 +142,7 @@ export class WalletReader {
       this.deps.jupiter.prices([WSOL_MINT, ...enriched], Priority.Background).catch((err: unknown) => {
         logger.warn('price lookup failed', { err });
         warnings.push('Preise derzeit nicht verfügbar (Jupiter).');
-        return new Map<string, number>();
+        return new Map<string, PriceInfo>();
       }),
       this.deps.fx.usdPerEur(),
       this.metadata(enriched, warnings),
@@ -132,7 +158,8 @@ export class WalletReader {
 
     const usdPerEur = fx?.rate ?? null;
     const toEur = (usd: number | null) => (usd === null || usdPerEur === null ? null : usd / usdPerEur);
-    const solUsd = prices.get(WSOL_MINT) ?? null;
+    const solPrice = prices.get(WSOL_MINT);
+    const solUsd = solPrice?.usdPrice ?? null;
     const lamports = balance.value;
     const solUi = Number(lamports) / LAMPORTS_PER_SOL;
     const solUsdValue = solUsd === null ? null : solUi * solUsd;
@@ -141,7 +168,8 @@ export class WalletReader {
       const h = holdings.get(mint)!;
       const m = meta.get(mint);
       const uiAmount = rawToUi(h.raw.toString(), h.decimals);
-      const usdPrice = prices.get(mint) ?? null;
+      const p = prices.get(mint);
+      const usdPrice = p?.usdPrice ?? null;
       const usdValue = usdPrice === null ? null : uiAmount * usdPrice;
       return {
         mint,
@@ -154,6 +182,7 @@ export class WalletReader {
         usdPrice,
         usdValue,
         eurValue: toEur(usdValue),
+        change24hPct: p?.change24hPct ?? null,
         verified: m?.verified ?? null,
       };
     });
@@ -163,12 +192,23 @@ export class WalletReader {
     if (unpriced > 0) warnings.push(`${unpriced} Token ohne verlässlichen Preis (nicht im Gesamtwert enthalten).`);
 
     const totalUsd = solUsdValue === null ? null : solUsdValue + tokens.reduce((s, t) => s + (t.usdValue ?? 0), 0);
+    const change24h = change24hAtCurrentHoldings([
+      { value: solUsdValue, pct: solPrice?.change24hPct ?? null },
+      ...tokens.map((t) => ({ value: t.usdValue, pct: t.change24hPct })),
+    ]);
 
     return {
       address: owner,
-      sol: { lamports: lamports.toString(), ui: solUi, usdValue: solUsdValue, eurValue: toEur(solUsdValue) },
+      sol: {
+        lamports: lamports.toString(),
+        ui: solUi,
+        usdValue: solUsdValue,
+        eurValue: toEur(solUsdValue),
+        change24hPct: solPrice?.change24hPct ?? null,
+      },
       tokens,
       totals: { usd: totalUsd, eur: toEur(totalUsd) },
+      change24h,
       prices: { solUsd, usdPerEur, fxDate: fx?.date ?? null },
       rpcEndpoint: rpc.lastUsed,
       updatedAt: now().toISOString(),

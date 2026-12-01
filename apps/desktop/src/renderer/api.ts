@@ -10,7 +10,9 @@ import {
   WS_PROTOCOL,
   type ApiError,
   type Health,
+  type HistoryRange,
   type Settings,
+  type WalletHistory,
   type WalletOverview,
 } from '@memeradar/shared';
 
@@ -50,6 +52,7 @@ export const api = {
   settings: () => call<Settings>('GET', '/settings'),
   setMainWallet: (address: string) => call<Settings>('PUT', '/settings/main-wallet', { address }),
   mainWallet: (refresh = false) => call<WalletOverview>('GET', `/wallets/main${refresh ? '?refresh=1' : ''}`),
+  mainWalletHistory: (range: HistoryRange) => call<WalletHistory>('GET', `/wallets/main/history?range=${range}`),
 };
 
 export interface LiveState {

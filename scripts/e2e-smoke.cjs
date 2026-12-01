@@ -54,7 +54,7 @@ function check(cond, msg) {
 
   await win.click('button.nav-item:has-text("Dashboard")');
   await win.waitForSelector('table.table tbody tr', { timeout: 90000 });
-  const kpis = await win.locator('.kpi-value').allInnerTexts();
+  const kpis = await win.locator('.tile .value').allInnerTexts();
   check(/SOL/.test(kpis[0] ?? ''), `main wallet balance shown (${kpis[0]})`);
   await win.screenshot({ path: path.join(OUT, '3-dashboard-wallet.png') });
 

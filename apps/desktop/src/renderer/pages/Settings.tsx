@@ -52,8 +52,8 @@ function MainWalletSection({ current, onSettings }: { current: string | null; on
   };
 
   return (
-    <section className="card">
-      <h2>Hauptwallet (nur lesen)</h2>
+    <section className="card card-glow">
+      <h2>🔑 Hauptwallet (nur lesen)</h2>
       <div className="alert alert-warn">
         Nur die <strong>öffentliche Adresse</strong> eintragen. Niemals Seed Phrase oder Private Key der Hauptwallet –
         MemeRadar braucht sie nicht und würde sie ablehnen.
@@ -94,8 +94,8 @@ function SecretsSection({ usingPublicRpc }: { usingPublicRpc: boolean }) {
   };
 
   return (
-    <section className="card">
-      <h2>API-Keys &amp; RPC</h2>
+    <section className="card card-glow">
+      <h2>🔐 API-Keys &amp; RPC</h2>
       <p className="muted small">
         Werte werden mit Windows-DPAPI verschlüsselt gespeichert und nie wieder angezeigt, geloggt oder an Dritte gesendet
         (außer an den jeweiligen Dienst selbst).

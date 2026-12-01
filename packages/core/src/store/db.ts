@@ -62,6 +62,20 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_wallet_snapshots_wallet_ts ON wallet_snapshots(wallet, ts);
     `,
   },
+  {
+    version: 2,
+    name: 'wallet_value_history',
+    sql: `
+      CREATE TABLE wallet_value_history (
+        wallet TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        total_usd REAL NOT NULL,
+        total_eur REAL,
+        sol_ui REAL NOT NULL,
+        PRIMARY KEY (wallet, ts)
+      );
+    `,
+  },
 ];
 
 export class Db {

@@ -110,6 +110,10 @@ describe('local API security', () => {
     expect(o.address).toBe(ADDR);
     expect(o.sol.ui).toBe(1);
     expect(o.tokens).toHaveLength(1);
+    const h = await (await fetch(`${base}/wallets/main/history?range=7d`, { headers: auth() })).json();
+    expect(h).toMatchObject({ address: ADDR, range: '7d' });
+    expect(Array.isArray(h.points)).toBe(true);
+    expect((await fetch(`${base}/wallets/main/history?range=1y`, { headers: auth() })).status).toBe(400);
   });
 
   it('authenticates WebSocket clients via sub-protocol', async () => {

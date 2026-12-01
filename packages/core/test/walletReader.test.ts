@@ -5,7 +5,7 @@ import { JupiterDataClient } from '../src/market/jupiter.js';
 import { RpcPool } from '../src/solana/rpcPool.js';
 import { Db } from '../src/store/db.js';
 import { FxRepo, TokenMetaRepo } from '../src/store/repos.js';
-import { rawToUi, TOKEN_2022_PROGRAM, WalletReader, WSOL_MINT } from '../src/wallet/walletReader.js';
+import { change24hAtCurrentHoldings, rawToUi, TOKEN_2022_PROGRAM, WalletReader, WSOL_MINT } from '../src/wallet/walletReader.js';
 import { fixture, parsedTokenAccount, startMockRpc } from './helpers.js';
 
 const OWNER = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
@@ -22,6 +22,25 @@ describe('rawToUi', () => {
     expect(rawToUi('123456', 5)).toBe(1.23456);
     expect(rawToUi('5', 9)).toBe(0.000000005);
     expect(rawToUi('42', 0)).toBe(42);
+  });
+});
+
+describe('change24hAtCurrentHoldings', () => {
+  it('computes the price effect on current holdings', () => {
+    // 110 now after +10 % => 100 before; 50 unchanged (no data) => +10 on 150 before
+    const r = change24hAtCurrentHoldings([
+      { value: 110, pct: 10 },
+      { value: 50, pct: null },
+      { value: null, pct: 99 },
+    ]);
+    expect(r.usd).toBeCloseTo(10, 9);
+    expect(r.pct).toBeCloseTo((10 / 150) * 100, 9);
+  });
+  it('returns nulls without any 24 h data and handles losses', () => {
+    expect(change24hAtCurrentHoldings([{ value: 5, pct: null }])).toEqual({ usd: null, pct: null });
+    const r = change24hAtCurrentHoldings([{ value: 50, pct: -50 }]);
+    expect(r.usd).toBeCloseTo(-50, 9);
+    expect(r.pct).toBeCloseTo(-50, 9);
   });
 });
 
@@ -51,7 +70,7 @@ describe('WalletReader', () => {
     const fetchFn = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.includes('/price/v3')) {
-        return Response.json({ [WSOL_MINT]: { usdPrice: 100 }, [BONK]: { usdPrice: 0.00002 }, [T22]: { usdPrice: null } });
+        return Response.json({ [WSOL_MINT]: { usdPrice: 100, priceChange24h: 10 }, [BONK]: { usdPrice: 0.00002 }, [T22]: { usdPrice: null } });
       }
       if (url.includes('/tokens/v2/search')) return new Response(fixture('jupiter-tokens-search.bonk.json'));
       if (url.includes('eurofxref')) return new Response(fixture('ecb-eurofxref-daily.xml'));
@@ -70,7 +89,9 @@ describe('WalletReader', () => {
     });
 
     const o = await reader.overview(OWNER);
-    expect(o.sol).toEqual({ lamports: '2500000000', ui: 2.5, usdValue: 250, eurValue: 250 / 1.0907 });
+    expect(o.sol).toEqual({ lamports: '2500000000', ui: 2.5, usdValue: 250, eurValue: 250 / 1.0907, change24hPct: 10 });
+    // SOL +10 % in 24 h, BONK unknown change: previous value 250/1.1 + 0.03
+    expect(o.change24h.usd).toBeCloseTo(250 - 250 / 1.1, 9);
     const bonk = o.tokens.find((t) => t.mint === BONK)!;
     expect(bonk).toMatchObject({ symbol: 'Bonk', amountRaw: '150000000', uiAmount: 1500, usdPrice: 0.00002, verified: true });
     expect(bonk.usdValue).toBeCloseTo(0.03, 10);

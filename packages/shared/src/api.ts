@@ -37,6 +37,8 @@ export const TokenHoldingSchema = z.object({
   usdPrice: z.number().nullable(),
   usdValue: z.number().nullable(),
   eurValue: z.number().nullable(),
+  /** Price change over 24 h in percent (Jupiter), null if unknown. */
+  change24hPct: z.number().nullable(),
   verified: z.boolean().nullable(),
 });
 export type TokenHolding = z.infer<typeof TokenHoldingSchema>;
@@ -48,9 +50,12 @@ export const WalletOverviewSchema = z.object({
     ui: z.number(),
     usdValue: z.number().nullable(),
     eurValue: z.number().nullable(),
+    change24hPct: z.number().nullable(),
   }),
   tokens: z.array(TokenHoldingSchema),
   totals: z.object({ usd: z.number().nullable(), eur: z.number().nullable() }),
+  /** Value change over 24 h at CURRENT holdings (price effect only, no deposits/withdrawals). */
+  change24h: z.object({ usd: z.number().nullable(), pct: z.number().nullable() }),
   prices: z.object({
     solUsd: z.number().nullable(),
     /** ECB reference rate: 1 EUR = usdPerEur USD. */
@@ -62,6 +67,25 @@ export const WalletOverviewSchema = z.object({
   warnings: z.array(z.string()),
 });
 export type WalletOverview = z.infer<typeof WalletOverviewSchema>;
+
+export const HistoryRangeSchema = z.enum(['24h', '7d', '30d', 'all']);
+export type HistoryRange = z.infer<typeof HistoryRangeSchema>;
+
+export const WalletHistoryPointSchema = z.object({
+  /** Unix time in seconds (chart libraries expect seconds). */
+  t: z.number().int(),
+  usd: z.number(),
+  eur: z.number().nullable(),
+  sol: z.number(),
+});
+export type WalletHistoryPoint = z.infer<typeof WalletHistoryPointSchema>;
+
+export const WalletHistorySchema = z.object({
+  address: z.string(),
+  range: HistoryRangeSchema,
+  points: z.array(WalletHistoryPointSchema),
+});
+export type WalletHistory = z.infer<typeof WalletHistorySchema>;
 
 export const SecretNameSchema = z.enum([
   'rpcPrimaryUrl',

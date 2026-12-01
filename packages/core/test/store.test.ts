@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Db, MIGRATIONS } from '../src/store/db.js';
-import { FxRepo, SettingsRepo, TokenMetaRepo } from '../src/store/repos.js';
+import { FxRepo, SettingsRepo, TokenMetaRepo, WalletValueHistoryRepo } from '../src/store/repos.js';
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -50,6 +50,27 @@ describe('Db', () => {
     settings.set('a', 'x');
     settings.delete('a');
     expect(settings.get('a')).toBeUndefined();
+    db.close();
+  });
+
+  it('records value history with a minimum gap and buckets long ranges', () => {
+    const db = new Db(':memory:');
+    const h = new WalletValueHistoryRepo(db, 50_000);
+    expect(h.record('w', { ts: 0, usd: 10, eur: 9, sol: 1 })).toBe(true);
+    expect(h.record('w', { ts: 10_000, usd: 11, eur: 10, sol: 1 })).toBe(false); // too soon
+    for (let i = 1; i <= 100; i++) h.record('w', { ts: i * 60_000, usd: 10 + i, eur: null, sol: 1 });
+    expect(h.series('w', 0, 100 * 60_000, 1000)).toHaveLength(101);
+    const coarse = h.series('w', 0, 100 * 60_000, 10);
+    expect(coarse.length).toBeLessThanOrEqual(11);
+    expect(coarse.at(-1)!.ts).toBe(100 * 60_000);
+    expect(h.series('other', 0, 1e12)).toEqual([]);
+    // A young history inside a long range keeps its individual points.
+    const y = new WalletValueHistoryRepo(db, 50_000);
+    const t0 = 10 * 24 * 3600_000;
+    y.record('young', { ts: t0, usd: 1, eur: 1, sol: 1 });
+    y.record('young', { ts: t0 + 60_000, usd: 2, eur: 2, sol: 1 });
+    expect(y.series('young', t0 + 60_000 - 24 * 3600_000, t0 + 60_000)).toHaveLength(2);
+    expect(h.firstTs('w')).toBe(0);
     db.close();
   });
 });
