@@ -35,6 +35,7 @@ interface PositionRow {
   exit_reason: string | null;
   entry_reason: string | null;
   score: number | null;
+  token_program: string | null;
 }
 export type { PositionRow };
 
@@ -181,19 +182,19 @@ export class PaperStore {
   /** Risk view of a strategy wallet (marks from the last known prices). */
   walletView(strategyId: string, mint: string | null): WalletView {
     const w = this.wallet(strategyId);
-    const open = this.openPositions(strategyId);
+    const open = this.openPositions(strategyId, 'PAPER');
     const value = (p: PositionRow) => (p.last_price_sol ?? p.entry_price_sol) * p.qty_open * (1 - p.exit_cost_pct / 100);
     const openValue = open.reduce((s, p) => s + value(p), 0);
     const exposure = open.reduce((s, p) => s + (p.cost_sol * p.qty_open) / p.qty, 0);
     const now = this.now();
     const since = new Date(startOfDay(now)).toISOString();
-    const realizedToday = this.realizedSince(strategyId, since);
+    const realizedToday = this.realizedSince(strategyId, since, 'PAPER');
     const unrealized = open.reduce((s, p) => s + value(p) - (p.cost_sol * p.qty_open) / p.qty, 0);
     const trades = this.db.raw
-      .prepare(`SELECT COUNT(*) AS n FROM fills WHERE strategy_id = ? AND side = 'buy' AND ts >= ?`)
+      .prepare(`SELECT COUNT(*) AS n FROM fills f JOIN positions p ON p.id = f.position_id WHERE f.strategy_id = ? AND f.side = 'buy' AND f.ts >= ? AND p.mode = 'PAPER'`)
       .get(strategyId, new Date(now - 3600_000).toISOString()) as { n: number };
     const last = mint
-      ? (this.db.raw.prepare('SELECT MAX(opened_at) AS t FROM positions WHERE strategy_id = ? AND mint = ?').get(strategyId, mint) as { t: string | null })
+      ? (this.db.raw.prepare(`SELECT MAX(opened_at) AS t FROM positions WHERE strategy_id = ? AND mint = ? AND mode = 'PAPER'`).get(strategyId, mint) as { t: string | null })
       : { t: null };
     const held = mint ? open.find((p) => p.mint === mint) : undefined;
     const halted = w.haltedReason && w.haltedDay === dayKey(now) ? w.haltedReason : null;
@@ -213,15 +214,68 @@ export class PaperStore {
     };
   }
 
+  /**
+   * Risk view for REAL money: cash = bot wallet SOL balance; exposure, daily
+   * PnL and trade counts over ALL strategies' LIVE positions (global caps).
+   * The daily loss limit refers to `liveBudgetSol` (Mini-LIVE budget).
+   */
+  liveWalletView(strategyId: string, mint: string | null, solBalance: number, liveBudgetSol: number): WalletView {
+    const w = this.wallet(strategyId);
+    const open = this.openPositions(undefined, 'LIVE');
+    const value = (p: PositionRow) => (p.last_price_sol ?? p.entry_price_sol) * p.qty_open * (1 - p.exit_cost_pct / 100);
+    const remainingCost = (p: PositionRow) => (p.cost_sol * p.qty_open) / p.qty;
+    const now = this.now();
+    const since = new Date(startOfDay(now)).toISOString();
+    const realizedToday = (
+      this.db.raw
+        .prepare(
+          `SELECT f.sol_amount, f.qty, p.cost_sol, p.qty AS pqty FROM fills f JOIN positions p ON p.id = f.position_id
+           WHERE f.side = 'sell' AND f.ts >= ? AND p.mode = 'LIVE'`,
+        )
+        .all(since) as { sol_amount: number; qty: number; cost_sol: number; pqty: number }[]
+    ).reduce((s, r) => s + r.sol_amount - (r.cost_sol * r.qty) / r.pqty, 0);
+    const trades = this.db.raw
+      .prepare(`SELECT COUNT(*) AS n FROM fills f JOIN positions p ON p.id = f.position_id WHERE f.side = 'buy' AND f.ts >= ? AND p.mode = 'LIVE'`)
+      .get(new Date(now - 3600_000).toISOString()) as { n: number };
+    const last = mint
+      ? (this.db.raw.prepare(`SELECT MAX(opened_at) AS t FROM positions WHERE mint = ? AND mode = 'LIVE'`).get(mint) as { t: string | null })
+      : { t: null };
+    const held = mint ? open.find((p) => p.mint === mint) : undefined;
+    const halted = w.haltedReason && w.haltedDay === dayKey(now) ? w.haltedReason : null;
+    return {
+      startSol: liveBudgetSol,
+      cashSol: solBalance,
+      equitySol: solBalance + open.reduce((s, p) => s + value(p), 0),
+      openPositions: open.filter((p) => p.strategy_id === strategyId).length,
+      exposureSol: open.reduce((s, p) => s + remainingCost(p), 0),
+      todayPnlSol: realizedToday + open.reduce((s, p) => s + value(p) - remainingCost(p), 0),
+      tradesLastHour: trades.n,
+      consecutiveFailures: w.failures,
+      lastEntryAt: last.t ? Date.parse(last.t) : null,
+      holdsMint: Boolean(held),
+      openQty: held ? held.qty_open : null,
+      halted,
+    };
+  }
+
   /** Realized PnL of sells since `isoTs` (proceeds minus proportional cost). */
-  realizedSince(strategyId: string, isoTs: string): number {
+  realizedSince(strategyId: string, isoTs: string, mode: 'PAPER' | 'LIVE' = 'PAPER'): number {
     const rows = this.db.raw
       .prepare(
         `SELECT f.sol_amount, f.qty, p.cost_sol, p.qty AS pqty FROM fills f JOIN positions p ON p.id = f.position_id
-         WHERE f.strategy_id = ? AND f.side = 'sell' AND f.ts >= ?`,
+         WHERE f.strategy_id = ? AND f.side = 'sell' AND f.ts >= ? AND p.mode = ?`,
       )
-      .all(strategyId, isoTs) as { sol_amount: number; qty: number; cost_sol: number; pqty: number }[];
+      .all(strategyId, isoTs, mode) as { sol_amount: number; qty: number; cost_sol: number; pqty: number }[];
     return rows.reduce((s, r) => s + r.sol_amount - (r.cost_sol * r.qty) / r.pqty, 0);
+  }
+
+  /** Closed PnLs (SOL) in chronological order – input for the LIVE gate. */
+  closedPnls(strategyId: string, mode: 'PAPER' | 'LIVE' = 'PAPER'): number[] {
+    return (
+      this.db.raw
+        .prepare(`SELECT proceeds_sol - cost_sol AS pnl FROM positions WHERE strategy_id = ? AND status = 'closed' AND mode = ? ORDER BY closed_at, id`)
+        .all(strategyId, mode) as { pnl: number }[]
+    ).map((r) => r.pnl);
   }
 
   // ------------------------------------------------------------ positions & fills
@@ -239,22 +293,25 @@ export class PaperStore {
     score: number | null;
     features: Record<string, unknown>;
     fill: { feeSol: number; source: string; solUsd: number | null; usdPerEur: number | null };
+    mode?: 'PAPER' | 'LIVE';
+    tokenProgram?: string | null;
   }): { positionId: number; fillId: number } {
+    const mode = p.mode ?? 'PAPER';
     return this.db.transaction(() => {
       const ts = new Date(this.now()).toISOString();
       const entryPrice = p.costSol / p.qty; // cost basis incl. fees
       const r = this.db.raw
         .prepare(
           `INSERT INTO positions (strategy_id, mint, symbol, decimals, mode, status, opened_at, qty, qty_open, cost_sol, entry_price_sol,
-             high_price_sol, last_high_at, last_price_sol, last_price_at, last_liquidity_usd, entry_liquidity_usd, exit_cost_pct, entry_reason, score, features)
-           VALUES (?, ?, ?, ?, 'PAPER', 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             high_price_sol, last_high_at, last_price_sol, last_price_at, last_liquidity_usd, entry_liquidity_usd, exit_cost_pct, entry_reason, score, features, token_program)
+           VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
-          p.strategyId, p.mint, p.symbol, p.decimals, ts, p.qty, p.qty, p.costSol, entryPrice, p.priceSol, ts, p.priceSol, ts,
-          p.liquidityUsd, p.liquidityUsd, p.exitCostPct, p.entryReason, p.score, JSON.stringify(p.features),
+          p.strategyId, p.mint, p.symbol, p.decimals, mode, ts, p.qty, p.qty, p.costSol, entryPrice, p.priceSol, ts, p.priceSol, ts,
+          p.liquidityUsd, p.liquidityUsd, p.exitCostPct, p.entryReason, p.score, JSON.stringify(p.features), p.tokenProgram ?? null,
         );
       const positionId = Number(r.lastInsertRowid);
-      this.db.raw.prepare('UPDATE paper_wallets SET cash_sol = cash_sol - ? WHERE strategy_id = ?').run(p.costSol, p.strategyId);
+      if (mode === 'PAPER') this.db.raw.prepare('UPDATE paper_wallets SET cash_sol = cash_sol - ? WHERE strategy_id = ?').run(p.costSol, p.strategyId);
       const f = this.db.raw
         .prepare(
           `INSERT INTO fills (position_id, strategy_id, ts, side, qty, sol_amount, price_sol, fee_sol, source, reason, pnl_pct, sol_usd, usd_per_eur)
@@ -291,7 +348,7 @@ export class PaperStore {
              status = ?, closed_at = ?, exit_reason = CASE WHEN ? THEN ? ELSE exit_reason END WHERE id = ?`,
         )
         .run(closed ? 0 : left, s.proceedsSol, s.tp1 ? 1 : 0, closed ? 'closed' : 'open', closed ? ts : null, closed ? 1 : 0, s.reason, positionId);
-      this.db.raw.prepare('UPDATE paper_wallets SET cash_sol = cash_sol + ? WHERE strategy_id = ?').run(s.proceedsSol, p.strategy_id);
+      if (p.mode === 'PAPER') this.db.raw.prepare('UPDATE paper_wallets SET cash_sol = cash_sol + ? WHERE strategy_id = ?').run(s.proceedsSol, p.strategy_id);
       return { fillId: Number(f.lastInsertRowid), closed, pnlPct };
     });
   }
@@ -315,12 +372,13 @@ export class PaperStore {
     return this.db.raw.prepare('SELECT * FROM positions WHERE id = ?').get(id) as unknown as PositionRow | undefined;
   }
 
-  openPositions(strategyId?: string): PositionRow[] {
-    return (
+  openPositions(strategyId?: string, mode?: 'PAPER' | 'LIVE'): PositionRow[] {
+    const rows = (
       strategyId
         ? this.db.raw.prepare(`SELECT * FROM positions WHERE status = 'open' AND strategy_id = ? ORDER BY id`).all(strategyId)
         : this.db.raw.prepare(`SELECT * FROM positions WHERE status = 'open' ORDER BY id`).all()
     ) as unknown as PositionRow[];
+    return mode ? rows.filter((r) => r.mode === mode) : rows;
   }
 
   recentPositions(limit: number): PositionRow[] {
@@ -416,7 +474,7 @@ export class PaperStore {
   /** Closed-trade statistics per strategy (position level). */
   stats(strategyId: string): { closed: number; realizedSol: number; winRate: number | null; expectancySol: number | null; profitFactor: number | null } {
     const rows = this.db.raw
-      .prepare(`SELECT proceeds_sol - cost_sol AS pnl FROM positions WHERE strategy_id = ? AND status = 'closed'`)
+      .prepare(`SELECT proceeds_sol - cost_sol AS pnl FROM positions WHERE strategy_id = ? AND status = 'closed' AND mode = 'PAPER'`)
       .all(strategyId) as { pnl: number }[];
     const n = rows.length;
     if (n === 0) return { closed: 0, realizedSol: 0, winRate: null, expectancySol: null, profitFactor: null };
@@ -435,7 +493,7 @@ export class PaperStore {
 
   /** Realized PnL from partial sells of still-open positions. */
   private partialRealized(strategyId: string): number {
-    return this.openPositions(strategyId).reduce((s, p) => s + p.proceeds_sol - (p.cost_sol * (p.qty - p.qty_open)) / p.qty, 0);
+    return this.openPositions(strategyId, 'PAPER').reduce((s, p) => s + p.proceeds_sol - (p.cost_sol * (p.qty - p.qty_open)) / p.qty, 0);
   }
 
   // ------------------------------------------------------------ per-token views (M3)

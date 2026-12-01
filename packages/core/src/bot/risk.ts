@@ -27,6 +27,11 @@ export interface RiskLimits {
   maxSlippageBps: number;
   /** Approved orders expire after this many ms. */
   approvalTtlMs: number;
+  /** Mini-LIVE phase (PLAN §5.7): per-trade cap and total open LIVE exposure. */
+  liveMaxSolPerTrade: number;
+  liveMaxExposureSol: number;
+  /** Manual, user-confirmed test swaps. */
+  manualMaxSol: number;
 }
 
 export const DEFAULT_RISK_LIMITS: RiskLimits = {
@@ -40,6 +45,9 @@ export const DEFAULT_RISK_LIMITS: RiskLimits = {
   maxPriceImpactPct: 5,
   maxSlippageBps: 1000,
   approvalTtlMs: 10_000,
+  liveMaxSolPerTrade: 0.02,
+  liveMaxExposureSol: 0.5,
+  manualMaxSol: 0.02,
 };
 
 export interface StrategyLimits {
@@ -74,6 +82,8 @@ export interface BuyIntent {
   priceImpactPct: number | null;
   dataAgeSec: number;
   reason: string;
+  /** Real money: Mini-LIVE limits apply. */
+  live?: boolean;
 }
 
 export interface SellIntent {
@@ -97,14 +107,15 @@ export class ApprovedOrder {
   private constructor(
     readonly intent: Readonly<OrderIntent>,
     readonly expiresAt: number,
+    readonly epoch: number,
   ) {
     Object.freeze(this);
   }
 
   /** @internal Only RiskGuard holds the token. */
-  static issue(token: symbol, intent: OrderIntent, expiresAt: number): ApprovedOrder {
+  static issue(token: symbol, intent: OrderIntent, expiresAt: number, epoch = 0): ApprovedOrder {
     if (token !== ISSUE) throw new Error('ApprovedOrder can only be issued by RiskGuard');
-    const o = new ApprovedOrder(Object.freeze({ ...intent }), expiresAt);
+    const o = new ApprovedOrder(Object.freeze({ ...intent }), expiresAt, epoch);
     issued.add(o);
     return o;
   }
@@ -114,7 +125,8 @@ export type RiskDecision = { ok: true; order: ApprovedOrder } | { ok: false; rea
 
 export class RiskGuard {
   private consumed = new WeakSet<ApprovedOrder>();
-  private revokedBefore = 0;
+  /** Incremented by revokeAll(); approvals from an older epoch are invalid. */
+  private epoch = 0;
 
   constructor(
     private readonly limits: RiskLimits,
@@ -127,7 +139,7 @@ export class RiskGuard {
 
   /** Emergency stop: every approval issued before now becomes invalid. */
   revokeAll(): void {
-    this.revokedBefore = this.now();
+    this.epoch++;
   }
 
   check(intent: OrderIntent, wallet: WalletView, strategy: StrategyLimits, botRunning: boolean): RiskDecision {
@@ -148,6 +160,12 @@ export class RiskGuard {
     }
     if (!(intent.sizeSol > 0)) return { ok: false, reason: 'Ungültige Positionsgröße' };
     if (intent.sizeSol > L.maxSolPerTrade) return { ok: false, reason: `Größer als max. ${L.maxSolPerTrade} SOL pro Trade` };
+    if (intent.live) {
+      if (intent.sizeSol > L.liveMaxSolPerTrade + 1e-12) return { ok: false, reason: `LIVE: größer als max. ${L.liveMaxSolPerTrade} SOL pro Trade (Mini-Phase)` };
+      if (wallet.exposureSol + intent.sizeSol > L.liveMaxExposureSol + 1e-12) {
+        return { ok: false, reason: `LIVE: max. ${L.liveMaxExposureSol} SOL gesamt im Markt (Mini-Phase)` };
+      }
+    }
     if (wallet.cashSol - intent.sizeSol < L.minReserveSol) return { ok: false, reason: 'SOL-Reserve für Gebühren würde unterschritten' };
     if (wallet.openPositions >= strategy.maxOpenPositions) return { ok: false, reason: `Max. ${strategy.maxOpenPositions} offene Positionen` };
     const maxExposure = (wallet.equitySol * strategy.maxExposurePct) / 100;
@@ -164,18 +182,35 @@ export class RiskGuard {
     return this.approve(intent);
   }
 
+  /**
+   * Manual, user-initiated actions (test swap, manual sell of a LIVE position):
+   * no bot-state requirement, but hard caps. The caller must have verified the
+   * user's password.
+   */
+  approveManual(intent: OrderIntent): RiskDecision {
+    if (intent.slippageBps > this.limits.maxSlippageBps) return { ok: false, reason: 'Slippage über Limit' };
+    if (intent.side === 'buy') {
+      if (!(intent.sizeSol > 0) || intent.sizeSol > this.limits.manualMaxSol + 1e-12) {
+        return { ok: false, reason: `Manuelle Käufe max. ${this.limits.manualMaxSol} SOL` };
+      }
+    } else if (!(intent.qty > 0)) {
+      return { ok: false, reason: 'Ungültige Verkaufsmenge' };
+    }
+    return this.approve(intent);
+  }
+
   /** Executors MUST call this; throws for forged, reused, revoked or expired orders. */
   consume(order: ApprovedOrder): OrderIntent {
     if (!issued.has(order)) throw new Error('RiskGuard: Order nicht von RiskGuard genehmigt');
     if (this.consumed.has(order)) throw new Error('RiskGuard: Order bereits verwendet');
     const now = this.now();
     if (now > order.expiresAt) throw new Error('RiskGuard: Genehmigung abgelaufen');
-    if (order.expiresAt - this.limits.approvalTtlMs <= this.revokedBefore) throw new Error('RiskGuard: Genehmigung widerrufen (Not-Aus)');
+    if (order.epoch !== this.epoch) throw new Error('RiskGuard: Genehmigung widerrufen (Not-Aus)');
     this.consumed.add(order);
     return order.intent;
   }
 
   private approve(intent: OrderIntent): RiskDecision {
-    return { ok: true, order: ApprovedOrder.issue(ISSUE, intent, this.now() + this.limits.approvalTtlMs) };
+    return { ok: true, order: ApprovedOrder.issue(ISSUE, intent, this.now() + this.limits.approvalTtlMs, this.epoch) };
   }
 }

@@ -22,6 +22,7 @@ import {
   WS_PROTOCOL,
   type ApiErrorCode,
   type BotStatus,
+  type BotWalletStatus,
   type Candidate,
   type ChartData,
   type ChartTf,
@@ -38,6 +39,15 @@ import {
   type WalletOverview,
 } from '@memeradar/shared';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { z } from 'zod';
+
+const Password = z.string().min(1).max(256);
+const PasswordBody = z.object({ password: Password });
+const ImportBody = z.object({ secret: z.string().min(1).max(2000), password: Password });
+const WhitelistBody = z.object({ address: z.string().max(100), password: Password });
+const WithdrawBody = z.object({ amountSol: z.union([z.number().positive().max(1_000_000), z.literal('max')]), password: Password });
+const ModeBody = z.object({ mode: z.enum(['PAPER', 'LIVE']), password: Password.optional(), acknowledge: z.boolean().optional() });
+const EmergencyBody = z.object({ sellAll: z.boolean() });
 import type { Logger } from '../infra/logger.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -61,6 +71,18 @@ export interface ApiHandlers {
   notificationSettings(): NotificationSettings;
   setNotificationSettings(input: unknown): NotificationSettings;
   testNotifications(): Promise<{ toast: boolean; telegram: string }>;
+  botWallet(): Promise<BotWalletStatus>;
+  botWalletCreate(password: string): Promise<{ address: string; backupSecret: string }>;
+  botWalletImport(secret: string, password: string): Promise<{ address: string }>;
+  botWalletUnlock(password: string): Promise<BotWalletStatus>;
+  botWalletLock(): Promise<BotWalletStatus>;
+  botWalletExport(password: string): Promise<{ backupSecret: string }>;
+  whitelistSet(address: string, password: string): Promise<BotWalletStatus>;
+  whitelistCancel(): Promise<BotWalletStatus>;
+  withdraw(amountSol: number | 'max', password: string): Promise<{ signature: string; amountSol: number; to: string }>;
+  testSwap(password: string): Promise<{ buySignature: string; sellSignature: string; costSol: number }>;
+  setMode(mode: 'PAPER' | 'LIVE', password: string | undefined, acknowledge: boolean): Promise<BotStatus>;
+  emergency(sellAll: boolean): Promise<BotStatus>;
 }
 
 export class HttpError extends Error {
@@ -225,6 +247,38 @@ export class ApiServer {
           return this.json(res, 200, h.setNotificationSettings(await this.readJson(req)));
         case `POST ${API_PREFIX}/notifications/test`:
           return this.json(res, 200, await h.testNotifications());
+        case `GET ${API_PREFIX}/wallet/bot`:
+          return this.json(res, 200, await h.botWallet());
+        case `POST ${API_PREFIX}/wallet/bot/create`:
+          return this.json(res, 200, await h.botWalletCreate(this.parse(PasswordBody, await this.readJson(req)).password));
+        case `POST ${API_PREFIX}/wallet/bot/import`: {
+          const b = this.parse(ImportBody, await this.readJson(req));
+          return this.json(res, 200, await h.botWalletImport(b.secret, b.password));
+        }
+        case `POST ${API_PREFIX}/wallet/bot/unlock`:
+          return this.json(res, 200, await h.botWalletUnlock(this.parse(PasswordBody, await this.readJson(req)).password));
+        case `POST ${API_PREFIX}/wallet/bot/lock`:
+          return this.json(res, 200, await h.botWalletLock());
+        case `POST ${API_PREFIX}/wallet/bot/export`:
+          return this.json(res, 200, await h.botWalletExport(this.parse(PasswordBody, await this.readJson(req)).password));
+        case `PUT ${API_PREFIX}/wallet/bot/whitelist`: {
+          const b = this.parse(WhitelistBody, await this.readJson(req));
+          return this.json(res, 200, await h.whitelistSet(b.address, b.password));
+        }
+        case `POST ${API_PREFIX}/wallet/bot/whitelist/cancel`:
+          return this.json(res, 200, await h.whitelistCancel());
+        case `POST ${API_PREFIX}/wallet/bot/withdraw`: {
+          const b = this.parse(WithdrawBody, await this.readJson(req));
+          return this.json(res, 200, await h.withdraw(b.amountSol, b.password));
+        }
+        case `POST ${API_PREFIX}/wallet/bot/test-swap`:
+          return this.json(res, 200, await h.testSwap(this.parse(PasswordBody, await this.readJson(req)).password));
+        case `POST ${API_PREFIX}/bot/mode`: {
+          const b = this.parse(ModeBody, await this.readJson(req));
+          return this.json(res, 200, await h.setMode(b.mode, b.password, b.acknowledge ?? false));
+        }
+        case `POST ${API_PREFIX}/bot/emergency`:
+          return this.json(res, 200, await h.emergency(this.parse(EmergencyBody, await this.readJson(req)).sellAll));
         default: {
           const sell = /^POST \/api\/v1\/bot\/positions\/(\d{1,10})\/sell$/.exec(route);
           if (sell) return this.json(res, 200, await h.sellPosition(Number(sell[1])));
@@ -247,6 +301,12 @@ export class ApiServer {
       else if (e.status >= 502) this.opts.logger.warn('api upstream error', { err });
       this.json(res, e.status, { error: { code: e.code, message: e.message } });
     }
+  }
+
+  private parse<T>(schema: z.ZodType<T>, body: unknown): T {
+    const r = schema.safeParse(body);
+    if (!r.success) throw new HttpError(400, 'BAD_REQUEST', 'Ungültige Anfrage');
+    return r.data;
   }
 
   private json(res: ServerResponse, status: number, body: unknown): void {
@@ -292,6 +352,7 @@ function mapDomainError(err: unknown): HttpError | null {
   const code = (err as { code?: string } | null)?.code;
   switch (code) {
     case 'SECRET_REJECTED':
+      if (err instanceof Error && err.name === 'VaultError') return new HttpError(400, 'SECRET_REJECTED', err.message);
       return new HttpError(
         400,
         'SECRET_REJECTED',
@@ -305,12 +366,25 @@ function mapDomainError(err: unknown): HttpError | null {
       return new HttpError(404, 'NOT_FOUND', (err as Error).message);
     case 'BAD_REQUEST':
       return new HttpError(400, 'BAD_REQUEST', (err as Error).message);
+    case 'WRONG_PASSWORD':
+      return new HttpError(403, 'WRONG_PASSWORD', (err as Error).message);
+    case 'RATE_LIMITED':
+      return new HttpError(429, 'RATE_LIMITED', (err as Error).message);
+    case 'LOCKED':
+      return new HttpError(409, 'LOCKED', (err as Error).message);
+    case 'NO_WALLET':
+      return new HttpError(404, 'NOT_FOUND', (err as Error).message);
+    case 'EXISTS':
+      return new HttpError(409, 'CONFLICT', (err as Error).message);
     default:
       if (err instanceof Error && err.name === 'AllEndpointsFailedError') {
         return new HttpError(502, 'UPSTREAM_ERROR', 'Kein RPC-Endpunkt erreichbar');
       }
       if (err instanceof Error && err.name === 'UpstreamError') {
         return new HttpError(502, 'UPSTREAM_ERROR', 'Externer Dienst nicht erreichbar');
+      }
+      if (err instanceof Error && err.name === 'LiveExecutionError') {
+        return new HttpError(502, 'UPSTREAM_ERROR', err.message);
       }
       return null;
   }

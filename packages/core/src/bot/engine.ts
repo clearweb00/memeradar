@@ -8,7 +8,7 @@
  * Open positions are monitored independently of the bot state: exits run even
  * when the bot is paused or stopped.
  */
-import type { BotState, BotStatus, Candidate, FilterResult, Position, ScorePart, StreamEvent, StrategySummary } from '@memeradar/shared';
+import type { BotMode, BotState, BotStatus, Candidate, FilterResult, Position, ScorePart, StreamEvent, StrategySummary } from '@memeradar/shared';
 import type { Logger } from '../infra/logger.js';
 import { Priority } from '../infra/rateLimiter.js';
 import { WSOL, type DexPair, type DexScreenerClient } from '../market/dexscreener.js';
@@ -17,6 +17,10 @@ import type { RugCheckClient, RugReport } from '../market/rugcheck.js';
 import type { PumpPortalFeed } from '../feeds/pumpportal.js';
 import type { CandleStore } from '../market/candles.js';
 import type { EventLog, Notifier, NotifyKind } from '../notify/notifier.js';
+import type { GateResult } from '../live/gate.js';
+import { LiveExecutionError, type LiveExecutor } from '../live/liveExecutor.js';
+import { PROGRAMS } from '../live/txInspector.js';
+import type { KeyVault } from '../wallet/vault.js';
 import { estimateCosts, tpCoversCosts } from './costModel.js';
 import { evaluateExit } from './exits.js';
 import { buildFeatures, type Features, type QuoteCheck } from './features.js';
@@ -72,6 +76,11 @@ export interface EngineDeps {
   candles?: CandleStore;
   events?: EventLog;
   notifier?: Notifier;
+  live?: { executor: LiveExecutor; vault: KeyVault; gate: (s: StrategyConfig) => GateResult };
+}
+
+export class ModeError extends Error {
+  readonly code = 'BAD_REQUEST';
 }
 
 const QUOTE_TTL_MS = 20_000;
@@ -79,6 +88,10 @@ const SOL_PRICE_TTL_MS = 5 * 60_000;
 
 export class BotEngine {
   private state: BotState = 'stopped';
+  /** Always PAPER after a restart; LIVE must be switched on explicitly every session. */
+  private mode: BotMode = 'PAPER';
+  private liveSol: { value: number | null; at: number } = { value: null, at: 0 };
+  private lockWarned = new Set<number>();
   private startedAt: number | null = null;
   private obs = new Map<string, Observation>();
   private timers: ReturnType<typeof setInterval>[] = [];
@@ -100,6 +113,9 @@ export class BotEngine {
   // ------------------------------------------------------------------ lifecycle
   init(): void {
     for (const s of this.d.strategies) this.d.store.ensureWallet(s.id, s.sizing.budgetSol);
+    if (this.d.live) {
+      void this.d.live.executor.reconcile().catch((err: unknown) => this.d.logger.warn('live reconcile failed', { err }));
+    }
     const expired = this.d.store.expireStaleObserving();
     if (expired > 0) this.d.logger.info('expired stale candidates after restart', { expired });
     // Exits always run, independent of the bot state.
@@ -142,6 +158,65 @@ export class BotEngine {
     const st = this.status();
     this.d.emit({ type: 'bot.status', data: st });
     return st;
+  }
+
+  get botMode(): BotMode {
+    return this.mode;
+  }
+
+  /** Switches PAPER/LIVE. LIVE needs an unlocked vault and at least one strategy that passed the gate. */
+  setMode(mode: BotMode): BotStatus {
+    if (mode === 'LIVE') {
+      if (!this.d.live) throw new ModeError('LIVE ist in dieser Umgebung nicht verfügbar.');
+      if (!this.d.live.vault.isUnlocked) throw new ModeError('Bot-Wallet ist gesperrt – bitte zuerst entsperren.');
+      const passed = this.d.strategies.filter((s) => s.enabled && this.d.live!.gate(s).passed);
+      if (passed.length === 0) throw new ModeError('Noch keine Strategie hat das LIVE-Gate bestanden (≥ 100 Paper-Trades mit positiver Expectancy).');
+      this.mode = 'LIVE';
+      this.logEvent(
+        { level: 'warn', type: 'mode.live', message: `🔥 LIVE-Modus aktiv für: ${passed.map((s) => s.name).join(', ')} (Mini-Limits)` },
+        { kind: 'halt', title: '🔥 LIVE-Modus aktiv', body: `Echter Handel für ${passed.map((s) => s.name).join(', ')}. Mini-Limits aktiv.` },
+      );
+    } else {
+      this.mode = 'PAPER';
+      this.logEvent({ level: 'info', type: 'mode.paper', message: '📄 PAPER-Modus aktiv' });
+    }
+    const st = this.status();
+    this.d.emit({ type: 'bot.status', data: st });
+    return st;
+  }
+
+  /** Not-Aus: stop everything, revoke all approvals, optionally sell every open position. */
+  async emergencyStop(sellAll: boolean): Promise<BotStatus> {
+    if (this.state !== 'stopped') this.command('stop');
+    this.mode = 'PAPER';
+    this.d.risk.revokeAll();
+    this.logEvent(
+      { level: 'error', type: 'emergency', message: `🛑 NOT-AUS ausgelöst${sellAll ? ' – alle Positionen werden verkauft' : ''}` },
+      { kind: 'error', title: '🛑 Not-Aus ausgelöst', body: sellAll ? 'Bot gestoppt, alle Positionen werden verkauft.' : 'Bot gestoppt, Freigaben widerrufen.' },
+    );
+    if (sellAll) {
+      const open = this.d.store.openPositions();
+      const pairs = open.length > 0 ? await this.d.dex.pairs([...new Set(open.map((p) => p.mint))], Priority.Exit) : new Map();
+      for (const p of open) {
+        const cfg = this.byId.get(p.strategy_id);
+        if (cfg) await this.sellPosition(p, cfg, pairs.get(p.mint), 1, 'Not-Aus: alles verkaufen', false);
+      }
+    }
+    const st = this.status();
+    this.d.emit({ type: 'bot.status', data: st });
+    return st;
+  }
+
+  private async liveBalance(): Promise<number> {
+    if (!this.d.live) return 0;
+    if (this.now() - this.liveSol.at > 15_000 || this.liveSol.value === null) {
+      try {
+        this.liveSol = { value: await this.d.live.executor.solBalance(), at: this.now() };
+      } catch {
+        /* keep last */
+      }
+    }
+    return this.liveSol.value ?? 0;
   }
 
   private stopTimers(): void {
@@ -363,24 +438,30 @@ export class BotEngine {
       return;
     }
     const reason = `Signal: Score ${score.total.toFixed(0)} ≥ ${s.score.threshold}`;
+    const live = Boolean(this.mode === 'LIVE' && this.d.live && this.d.live.vault.isUnlocked && this.d.live.gate(s).passed);
+    const riskWallet = live
+      ? this.d.store.liveWalletView(s.id, o.mint, await this.liveBalance(), this.d.risk.config.liveMaxExposureSol)
+      : wallet;
+    const orderSize = live ? Math.min(sizeSol, this.d.risk.config.liveMaxSolPerTrade) : sizeSol;
     const decision = this.d.risk.check(
       {
         side: 'buy',
         strategyId: s.id,
         mint: o.mint,
         symbol: f.symbol,
-        sizeSol,
+        sizeSol: orderSize,
         slippageBps: s.costs.maxSlippageBps,
         priceImpactPct: f.buyImpactPct,
         dataAgeSec: o.dataAt ? (now - o.dataAt) / 1000 : Infinity,
         reason,
+        live,
       },
-      wallet,
+      riskWallet,
       { maxOpenPositions: s.sizing.maxOpenPositions, maxExposurePct: s.sizing.maxExposurePct },
       this.state === 'running',
     );
     if (!decision.ok) {
-      if (decision.halt && !wallet.halted) {
+      if (decision.halt && !riskWallet.halted) {
         this.d.store.halt(s.id, decision.reason);
         this.logEvent(
           { level: 'warn', type: 'halt', message: `⛔ Strategie ${s.name} gestoppt: ${decision.reason}`, strategyId: s.id },
@@ -391,7 +472,10 @@ export class BotEngine {
     }
     const exitCostPct = (f.sellImpactPct ?? 0) + (o.quote?.feeBps ?? 0) / 100 + (s.costs.txCostSol / sizeSol) * 100;
     try {
-      const fill = await this.d.executor.buy(decision.order, { decimals: o.token.decimals, pair: o.pair, txCostSol: s.costs.txCostSol });
+      const tokenProgram = o.token.tokenProgram ?? PROGRAMS.token;
+      const fill = live
+        ? await this.d.live!.executor.buy(decision.order, { decimals: o.token.decimals, tokenProgram, purpose: 'strategy' })
+        : await this.d.executor.buy(decision.order, { decimals: o.token.decimals, pair: o.pair, txCostSol: s.costs.txCostSol });
       if (!(fill.qty > 0)) throw new NoPriceError();
       const { positionId, fillId } = this.d.store.openPosition({
         strategyId: s.id,
@@ -406,19 +490,22 @@ export class BotEngine {
         entryReason: reason,
         score: score.total,
         features: compactFeatures(f),
-        fill: { feeSol: fill.feeSol, source: fill.source, solUsd: this.solUsd.value, usdPerEur: this.d.usdPerEur() },
+        fill: { feeSol: fill.feeSol, source: live ? 'jupiter-live' : fill.source, solUsd: this.solUsd.value, usdPerEur: this.d.usdPerEur() },
+        mode: live ? 'LIVE' : 'PAPER',
+        tokenProgram,
       });
       this.d.store.recordFailure(s.id, false);
+      if (live) this.liveSol.at = 0; // refresh balance
       const sym = f.symbol ?? o.mint.slice(0, 4);
       this.logEvent(
-        { level: 'info', type: 'buy', message: `🟢 Bought $${sym} – ${fill.solAmount.toFixed(4)} SOL (${s.name}) · ${reason}`, mint: o.mint, strategyId: s.id },
-        { kind: 'buy', title: `🟢 Gekauft: $${sym} (Paper)`, body: `${fill.solAmount.toFixed(4)} SOL · ${s.name}\n${reason}\nhttps://dexscreener.com/solana/${o.mint}`, mint: o.mint },
+        { level: 'info', type: 'buy', message: `🟢 Bought $${sym} – ${fill.solAmount.toFixed(4)} SOL (${s.name}${live ? ', LIVE' : ''}) · ${reason}`, mint: o.mint, strategyId: s.id },
+        { kind: 'buy', title: `🟢 Gekauft: $${sym} (${live ? '🔥 LIVE' : 'Paper'})`, body: `${fill.solAmount.toFixed(4)} SOL · ${s.name}\n${reason}\nhttps://dexscreener.com/solana/${o.mint}`, mint: o.mint },
       );
       this.decide(o, s, 'bought', 'bought', `Gekauft: ${sizeSol.toFixed(3)} SOL (${fill.source === 'jupiter-quote' ? 'Jupiter-Quote' : 'Pool-Modell'})`, f, all, score.total, score.parts);
       this.emitPosition(positionId);
       this.emitTrade(fillId);
     } catch (err) {
-      this.d.store.recordFailure(s.id, err instanceof SimulatedFailure);
+      this.d.store.recordFailure(s.id, err instanceof SimulatedFailure || (err instanceof LiveExecutionError && err.kind !== 'blocked'));
       this.checkFailureStreak(s);
       const msg = err instanceof Error ? err.message : String(err);
       this.decide(o, s, 'rejected', 'execution', `Ausführung fehlgeschlagen: ${msg}`, f, all, score.total, score.parts);
@@ -548,9 +635,23 @@ export class BotEngine {
 
   private async sellPosition(p: PositionRow, cfg: StrategyConfig, pair: DexPair | undefined, fraction: number, reason: string, tp1: boolean): Promise<void> {
     const qty = fraction >= 1 ? p.qty_open : p.qty_open * fraction;
+    const isLive = p.mode === 'LIVE';
+    if (isLive && (!this.d.live || !this.d.live.vault.isUnlocked)) {
+      if (!this.lockWarned.has(p.id)) {
+        this.lockWarned.add(p.id);
+        this.logEvent(
+          { level: 'error', type: 'live.locked', message: `⚠️ LIVE-Position $${p.symbol ?? p.mint.slice(0, 4)} soll verkauft werden (${reason}), aber die Bot-Wallet ist gesperrt!`, mint: p.mint, strategyId: cfg.id },
+          { kind: 'error', title: '⚠️ Bot-Wallet gesperrt', body: `Verkauf von $${p.symbol ?? '?'} nicht möglich: ${reason}. Bitte entsperren.`, mint: p.mint },
+        );
+      }
+      return;
+    }
+    this.lockWarned.delete(p.id);
     const decision = this.d.risk.check(
       { side: 'sell', strategyId: cfg.id, mint: p.mint, symbol: p.symbol, positionId: p.id, qty, slippageBps: Math.min(cfg.costs.maxSlippageBps * 2, this.d.risk.config.maxSlippageBps), reason },
-      this.d.store.walletView(cfg.id, p.mint),
+      isLive
+        ? this.d.store.liveWalletView(cfg.id, p.mint, await this.liveBalance(), this.d.risk.config.liveMaxExposureSol)
+        : this.d.store.walletView(cfg.id, p.mint),
       { maxOpenPositions: cfg.sizing.maxOpenPositions, maxExposurePct: cfg.sizing.maxExposurePct },
       this.state === 'running',
     );
@@ -559,7 +660,9 @@ export class BotEngine {
       return;
     }
     try {
-      const fill = await this.d.executor.sell(decision.order, { decimals: p.decimals, pair, txCostSol: cfg.costs.txCostSol });
+      const fill = isLive
+        ? await this.d.live!.executor.sell(decision.order, { decimals: p.decimals, tokenProgram: p.token_program ?? PROGRAMS.token, purpose: 'strategy', positionId: p.id })
+        : await this.d.executor.sell(decision.order, { decimals: p.decimals, pair, txCostSol: cfg.costs.txCostSol });
       const r = this.d.store.sell(p.id, {
         qty: fill.qty,
         proceedsSol: fill.solAmount,
@@ -575,13 +678,13 @@ export class BotEngine {
       const pnl = `${r.pnlPct >= 0 ? '+' : ''}${r.pnlPct.toFixed(1)} %`;
       this.logEvent(
         { level: 'info', type: 'sell', message: `🔴 Sold $${sym} – ${pnl} (${cfg.name}) · ${reason}`, mint: p.mint, strategyId: cfg.id },
-        { kind: 'sell', title: `${r.pnlPct >= 0 ? '💰' : '🔻'} Verkauft: $${sym} ${pnl} (Paper)`, body: `${fill.solAmount.toFixed(4)} SOL · ${cfg.name}\n${reason}`, mint: p.mint },
+        { kind: 'sell', title: `${r.pnlPct >= 0 ? '💰' : '🔻'} Verkauft: $${sym} ${pnl} (${isLive ? '🔥 LIVE' : 'Paper'})`, body: `${fill.solAmount.toFixed(4)} SOL · ${cfg.name}\n${reason}`, mint: p.mint },
       );
       this.emitTrade(r.fillId);
       this.emitPosition(p.id);
     } catch (err) {
       // Exits are retried on the next monitor tick.
-      this.d.store.recordFailure(cfg.id, err instanceof SimulatedFailure);
+      this.d.store.recordFailure(cfg.id, err instanceof SimulatedFailure || err instanceof LiveExecutionError);
       this.checkFailureStreak(cfg);
       this.d.logger.warn('paper sell failed, will retry', { position: p.id, err });
     }
@@ -620,7 +723,7 @@ export class BotEngine {
     if (feed) sources.pumpportal = { ok: feed.connected, detail: feed.detail };
     return {
       state: this.state,
-      mode: 'PAPER',
+      mode: this.mode,
       startedAt: this.startedAt ? new Date(this.startedAt).toISOString() : null,
       sources,
       strategies: this.d.strategies.map((s) => this.summary(s)),

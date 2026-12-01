@@ -3,6 +3,8 @@
  * Business logic lives in the core; this process only hosts and secures it.
  */
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -14,6 +16,7 @@ import {
   net,
   Notification,
   protocol,
+  safeStorage,
   session,
   shell,
   Tray,
@@ -76,6 +79,19 @@ async function bootstrap(): Promise<void> {
       coreStatus = s;
       updateTray();
       mainWindow?.webContents.send('core:status', s);
+    },
+    vaultLoad: async () => {
+      const file = join(app.getPath('userData'), 'vault.bin');
+      if (!existsSync(file)) return null;
+      const { result } = await safeStorage.decryptStringAsync(Buffer.from(await readFile(file, 'utf8'), 'base64'));
+      return result;
+    },
+    vaultSave: async (blob) => {
+      if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Windows-Verschlüsselung (DPAPI) nicht verfügbar');
+      const file = join(app.getPath('userData'), 'vault.bin');
+      const enc = (await safeStorage.encryptStringAsync(blob)).toString('base64');
+      await writeFile(`${file}.tmp`, enc, { mode: 0o600 });
+      await rename(`${file}.tmp`, file);
     },
     onNotify: (n) => {
       if (!Notification.isSupported()) return;

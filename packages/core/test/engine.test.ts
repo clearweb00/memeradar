@@ -7,6 +7,8 @@ import type { StreamEvent } from '@memeradar/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventLog, type Notifier } from '../src/notify/notifier.js';
 import { CandleStore } from '../src/market/candles.js';
+import type { LiveExecutor } from '../src/live/liveExecutor.js';
+import type { KeyVault } from '../src/wallet/vault.js';
 import { BotEngine } from '../src/bot/engine.js';
 import { PaperExecutor, seededRng } from '../src/bot/paperExecutor.js';
 import { PaperStore } from '../src/bot/paperStore.js';
@@ -109,7 +111,7 @@ afterEach(() => {
   for (const e of engines.splice(0)) e.shutdown();
 });
 
-function setup(strategyOverrides: Partial<StrategyConfig> = {}) {
+function setup(strategyOverrides: Partial<StrategyConfig> = {}, withLive = false, gatePassed = true) {
   const market: Market = {
     priceSol: { [GOOD]: 0.00001, [BAD]: 0.00002 },
     liquidityUsd: { [GOOD]: 60_000, [BAD]: 60_000 },
@@ -124,7 +126,34 @@ function setup(strategyOverrides: Partial<StrategyConfig> = {}) {
   const events: StreamEvent[] = [];
   const notify = vi.fn();
   const candles = new CandleStore(db);
+  const liveCalls = { buys: [] as number[], sells: 0 };
+  const vaultStub = { isUnlocked: true };
+  const liveStub = {
+    buy: async (order: Parameters<RiskGuard['consume']>[0]) => {
+      const i = risk.consume(order);
+      if (i.side !== 'buy') throw new Error('x');
+      liveCalls.buys.push(i.sizeSol);
+      return { qty: (i.sizeSol / market.priceSol[i.mint]!) * 0.99, solAmount: i.sizeSol + 0.000005, feeSol: 0.0001, source: 'jupiter-quote' as const, signature: 'S1' };
+    },
+    sell: async (order: Parameters<RiskGuard['consume']>[0]) => {
+      const i = risk.consume(order);
+      if (i.side !== 'sell') throw new Error('x');
+      liveCalls.sells++;
+      return { qty: i.qty, solAmount: i.qty * market.priceSol[i.mint]! * 0.99, feeSol: 0, source: 'jupiter-quote' as const, signature: 'S2' };
+    },
+    solBalance: async () => 1,
+    reconcile: async () => 0,
+  };
   const engine = new BotEngine({
+    ...(withLive
+      ? {
+          live: {
+            executor: liveStub as unknown as LiveExecutor,
+            vault: vaultStub as unknown as KeyVault,
+            gate: (st: StrategyConfig) => ({ strategyId: st.id, name: st.name, passed: gatePassed, trades: 120, required: 100, expectancySol: 0.01, maxDrawdownSol: 0, drawdownLimitSol: 3, reasons: [] }),
+          },
+        }
+      : {}),
     events: new EventLog(db),
     notifier: { notify } as unknown as Notifier,
     candles,
@@ -143,7 +172,7 @@ function setup(strategyOverrides: Partial<StrategyConfig> = {}) {
   });
   engines.push(engine);
   engine.init();
-  return { engine, store, market, events, strategy, notify, candles };
+  return { engine, store, market, events, strategy, notify, candles, risk, liveCalls, vaultStub };
 }
 
 async function enter(env: ReturnType<typeof setup>) {
@@ -283,5 +312,58 @@ describe('BotEngine (paper)', () => {
     env.engine.command('start');
     await env.engine.observeTick();
     expect(env.store.openPositions()).toHaveLength(1);
+  });
+
+  describe('LIVE mode', () => {
+    it('refuses LIVE without a passed gate', () => {
+      const env = setup({}, true, false);
+      expect(() => env.engine.setMode('LIVE')).toThrow('LIVE-Gate');
+      expect(env.engine.botMode).toBe('PAPER');
+    });
+
+    it('trades real money only with Mini-LIVE size and keeps paper books separate', async () => {
+      const env = setup({}, true, true);
+      env.engine.setMode('LIVE');
+      await enter(env);
+      expect(env.liveCalls.buys).toEqual([0.02]); // capped from 0.1 SOL (1 % of 10 SOL)
+      const pos = env.store.openPositions()[0]!;
+      expect(pos.mode).toBe('LIVE');
+      expect(env.store.walletView('basis', null).cashSol).toBe(10); // paper wallet untouched
+      // stop-loss on the LIVE position -> live executor sells
+      env.market.priceSol[GOOD] = 0.00001 * 0.6;
+      await env.engine.monitorTick();
+      expect(env.liveCalls.sells).toBe(1);
+      expect(env.store.position(pos.id)!.status).toBe('closed');
+      expect(env.engine.summary(env.strategy).closedTrades).toBe(0); // paper stats exclude LIVE
+    });
+
+    it('does not sell LIVE positions while the vault is locked and raises an alert', async () => {
+      const env = setup({}, true, true);
+      env.engine.setMode('LIVE');
+      await enter(env);
+      env.vaultStub.isUnlocked = false;
+      env.market.priceSol[GOOD] = 0.00001 * 0.6;
+      await env.engine.monitorTick();
+      expect(env.liveCalls.sells).toBe(0);
+      expect(env.events.some((e) => e.type === 'event' && (e.data as { type: string }).type === 'live.locked')).toBe(true);
+      expect(env.notify.mock.calls.some((c) => (c[0] as { kind: string }).kind === 'error')).toBe(true);
+    });
+
+    it('emergency stop: stops, switches to PAPER, revokes approvals and sells everything', async () => {
+      const env = setup({}, true, true);
+      env.engine.setMode('LIVE');
+      await enter(env);
+      const stale = env.risk.check(
+        { side: 'buy', strategyId: 'basis', mint: 'X', symbol: 'X', sizeSol: 0.01, slippageBps: 100, priceImpactPct: 1, dataAgeSec: 1, reason: 't' },
+        env.store.walletView('basis', 'X'),
+        { maxOpenPositions: 5, maxExposurePct: 10 },
+        true,
+      );
+      const st = await env.engine.emergencyStop(true);
+      expect(st).toMatchObject({ state: 'stopped', mode: 'PAPER' });
+      expect(env.store.openPositions()).toHaveLength(0);
+      expect(env.liveCalls.sells).toBe(1);
+      if (stale.ok) expect(() => env.risk.consume(stale.order)).toThrow('widerrufen');
+    });
   });
 });

@@ -15,6 +15,41 @@
 import { z } from 'zod';
 import { generateApiToken } from './api/server.js';
 import { createCore, type Core } from './core.js';
+import { VaultBlobSchema, type VaultBlob, type VaultStorage } from './wallet/vault.js';
+
+/** Vault storage through the Electron main process (adds the DPAPI layer). */
+class HostVaultStorage implements VaultStorage {
+  private seq = 0;
+  private waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  constructor(private readonly port: ParentPort) {}
+  private call(msg: Record<string, unknown>): Promise<unknown> {
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      this.port.postMessage({ ...msg, id });
+      setTimeout(() => {
+        if (this.waiting.delete(id)) reject(new Error('Tresor-Speicher antwortet nicht'));
+      }, 15_000);
+    });
+  }
+  handle(msg: unknown): boolean {
+    const m = msg as { type?: string; id?: number; blob?: string | null; ok?: boolean; error?: string };
+    if ((m?.type !== 'vault:loaded' && m?.type !== 'vault:saved') || typeof m.id !== 'number') return false;
+    const w = this.waiting.get(m.id);
+    if (!w) return true;
+    this.waiting.delete(m.id);
+    if (m.error) w.reject(new Error(m.error));
+    else w.resolve(m.type === 'vault:loaded' ? (m.blob ?? null) : true);
+    return true;
+  }
+  async load(): Promise<VaultBlob | null> {
+    const raw = (await this.call({ type: 'vault:load' })) as string | null;
+    return raw ? VaultBlobSchema.parse(JSON.parse(raw)) : null;
+  }
+  async save(blob: VaultBlob): Promise<void> {
+    await this.call({ type: 'vault:save', blob: JSON.stringify(blob) });
+  }
+}
 
 const InitMessageSchema = z.object({
   type: z.literal('init'),
@@ -34,8 +69,10 @@ interface ParentPort {
 
 async function runUnderElectron(parentPort: ParentPort): Promise<void> {
   let core: Core | null = null;
+  const hostVault = new HostVaultStorage(parentPort);
   parentPort.on('message', (e) => {
     const msg = e.data;
+    if (hostVault.handle(msg)) return;
     void (async () => {
       const init = InitMessageSchema.safeParse(msg);
       if (init.success && !core) {
@@ -47,6 +84,7 @@ async function runUnderElectron(parentPort: ParentPort): Promise<void> {
           },
           apiToken: init.data.apiToken,
           secrets: init.data.secrets,
+          vaultStorage: hostVault,
         });
         const { port } = await core.start();
         core.notifier.setHostToast((n) => parentPort.postMessage({ type: 'notify', title: n.title, body: n.body, kind: n.kind, mint: n.mint ?? null }));

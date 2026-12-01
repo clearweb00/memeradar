@@ -120,6 +120,9 @@ export const ApiErrorCodeSchema = z.enum([
   'RATE_LIMITED',
   'UPSTREAM_ERROR',
   'INTERNAL',
+  'WRONG_PASSWORD',
+  'LOCKED',
+  'CONFLICT',
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
 
@@ -344,6 +347,46 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   toast: { buy: true, sell: true, halt: true, error: true },
   telegram: { enabled: false, chatId: '', buy: true, sell: true, halt: true, error: true },
 };
+
+// ---------------------------------------------------------------- M4: bot wallet & LIVE
+
+export const GateResultSchema = z.object({
+  strategyId: z.string(),
+  name: z.string(),
+  passed: z.boolean(),
+  trades: z.number().int(),
+  required: z.number().int(),
+  expectancySol: z.number().nullable(),
+  maxDrawdownSol: z.number(),
+  drawdownLimitSol: z.number(),
+  reasons: z.array(z.string()),
+});
+export type GateResult = z.infer<typeof GateResultSchema>;
+
+export const LiveOrderSchema = z.object({
+  id: z.number().int(),
+  purpose: z.string(),
+  side: z.enum(['buy', 'sell']),
+  mint: z.string(),
+  status: z.string(),
+  signature: z.string().nullable(),
+  error: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export const BotWalletStatusSchema = z.object({
+  exists: z.boolean(),
+  unlocked: z.boolean(),
+  address: z.string().nullable(),
+  solBalance: z.number().nullable(),
+  whitelist: z.object({ active: z.string().nullable(), pending: z.string().nullable(), activatesAt: z.string().nullable() }),
+  mode: BotModeSchema,
+  gates: z.array(GateResultSchema),
+  liveLimits: z.object({ perTradeSol: z.number(), maxExposureSol: z.number(), testSwapSol: z.number() }),
+  liveOpenPositions: z.number().int(),
+  orders: z.array(LiveOrderSchema),
+});
+export type BotWalletStatus = z.infer<typeof BotWalletStatusSchema>;
 
 export const StreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), data: HealthSchema }),

@@ -184,6 +184,31 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE events ADD COLUMN strategy_id TEXT;
     `,
   },
+  {
+    version: 5,
+    name: 'live_orders',
+    sql: `
+      CREATE TABLE live_orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purpose TEXT NOT NULL,
+        strategy_id TEXT,
+        position_id INTEGER,
+        side TEXT NOT NULL,
+        mint TEXT NOT NULL,
+        in_amount TEXT NOT NULL,
+        request_id TEXT,
+        status TEXT NOT NULL,
+        signature TEXT,
+        last_valid_block_height TEXT,
+        out_amount TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_live_orders_status ON live_orders(status);
+      ALTER TABLE positions ADD COLUMN token_program TEXT;
+    `,
+  },
 ];
 
 export class Db {

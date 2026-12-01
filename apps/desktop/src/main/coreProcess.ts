@@ -26,6 +26,8 @@ export class CoreProcess {
       getSecrets: () => Record<string, string>;
       onStatus: (status: 'starting' | 'ready' | 'crashed' | 'failed') => void;
       onNotify: (n: { title: string; body: string; kind: string; mint: string | null }) => void;
+      vaultLoad: () => Promise<string | null>;
+      vaultSave: (blob: string) => Promise<void>;
     },
   ) {}
 
@@ -57,6 +59,22 @@ export class CoreProcess {
     child.stdout?.on('data', (d: Buffer) => process.stdout.write(d));
     child.stderr?.on('data', (d: Buffer) => process.stderr.write(d));
     child.on('message', (msg: { type?: string; port?: number; message?: string; title?: unknown; body?: unknown; kind?: unknown; mint?: unknown }) => {
+      const vm = msg as { type?: string; id?: unknown; blob?: unknown };
+      if ((vm?.type === 'vault:load' || vm?.type === 'vault:save') && typeof vm.id === 'number') {
+        const id = vm.id;
+        const op =
+          vm.type === 'vault:load'
+            ? this.opts.vaultLoad().then((blob) => ({ type: 'vault:loaded', id, blob }))
+            : typeof vm.blob === 'string' && vm.blob.length < 10_000
+              ? this.opts.vaultSave(vm.blob).then(() => ({ type: 'vault:saved', id, ok: true }))
+              : Promise.reject(new Error('ungültiger Tresor-Inhalt'));
+        void op
+          .then((reply) => this.child?.postMessage(reply))
+          .catch((err: unknown) =>
+            this.child?.postMessage({ type: vm.type === 'vault:load' ? 'vault:loaded' : 'vault:saved', id, error: err instanceof Error ? err.message : 'Fehler' }),
+          );
+        return;
+      }
       if (msg?.type === 'notify' && typeof msg.title === 'string' && typeof msg.body === 'string') {
         this.opts.onNotify({
           title: msg.title.slice(0, 120),

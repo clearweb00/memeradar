@@ -27,6 +27,13 @@ import { RugCheckClient } from './market/rugcheck.js';
 import { CandleStore, GeckoTerminalClient } from './market/candles.js';
 import { EventLog, Notifier } from './notify/notifier.js';
 import { TokenService } from './bot/tokenService.js';
+import { BotWalletService, TEST_SWAP_SOL } from './live/botWallet.js';
+import { evaluateGate } from './live/gate.js';
+import { JupiterTradeClient } from './live/jupiterTrade.js';
+import { LiveExecutor } from './live/liveExecutor.js';
+import { LiveOrderStore } from './live/orderStore.js';
+import { TxInspector } from './live/txInspector.js';
+import { FileVaultStorage, KeyVault, type VaultStorage } from './wallet/vault.js';
 import { WalletReader } from './wallet/walletReader.js';
 
 export const CORE_VERSION = '0.1.0';
@@ -44,6 +51,8 @@ export interface CoreOptions {
   disableFeed?: boolean;
   paper?: { latencyMs?: number; failRate?: number; seed?: number };
   timings?: Partial<EngineTimings>;
+  /** Electron passes a DPAPI-wrapping storage; headless uses a file. */
+  vaultStorage?: VaultStorage;
 }
 
 export interface Core {
@@ -55,6 +64,7 @@ export interface Core {
   readonly rpc: RpcPool;
   readonly engine: BotEngine;
   readonly notifier: Notifier;
+  readonly vault: KeyVault;
   start(): Promise<{ port: number }>;
   stop(): Promise<void>;
 }
@@ -135,12 +145,29 @@ export function createCore(opts: CoreOptions): Core {
         onNewToken: (e) => engineRef?.discover({ mint: e.mint, source: 'new', symbol: e.symbol, name: e.name, creator: e.creator, launchpad: 'pump.fun', createdAt: new Date().toISOString() }),
         onMigration: (e) => engineRef?.discover({ mint: e.mint, source: 'migration', launchpad: 'pump.fun', graduatedAt: new Date().toISOString() }),
       });
+  // ---------------------------------------------------------------- LIVE (M4)
+  const vault = new KeyVault(opts.vaultStorage ?? new FileVaultStorage(join(config.dataDir, 'vault.json')));
+  const orders = new LiveOrderStore(db);
+  const liveExecutor = new LiveExecutor({
+    vault,
+    risk,
+    inspector: new TxInspector(rpc),
+    jupiter: new JupiterTradeClient({ baseUrl: config.endpoints.jupiterBaseUrl, getApiKey: () => secrets.get('jupiterApiKey'), mainLimiter: jupiter.limiter, ...fetchOpt }),
+    orders,
+    rpc,
+    logger: logger.child({ mod: 'live' }),
+    maxPriorityFeeLamports: 2_000_000n,
+  });
+  const gateFor = (s: StrategyConfig) =>
+    evaluateGate(s.id, s.name, store.closedPnls(s.id, 'PAPER'), (s.sizing.budgetSol * risk.config.dailyLossLimitPct) / 100);
+
   const candles = new CandleStore(db);
   const events = new EventLog(db);
   const notifier = new Notifier({ settings: settingsRepo, secrets, logger: logger.child({ mod: 'notify' }), ...fetchOpt });
   const dex = new DexScreenerClient(fetchOpt);
   const rug = new RugCheckClient(fetchOpt);
   const engine = new BotEngine({
+    live: { executor: liveExecutor, vault, gate: gateFor },
     candles,
     events,
     notifier,
@@ -158,6 +185,30 @@ export function createCore(opts: CoreOptions): Core {
     ...(opts.timings ? { timings: opts.timings } : {}),
   });
   engineRef = engine;
+  const botWallet = new BotWalletService({
+    vault,
+    executor: liveExecutor,
+    risk,
+    settings: settingsRepo,
+    rpc,
+    logger: logger.child({ mod: 'bot-wallet' }),
+    mainWalletAddress: () => mainWallet.address,
+    onEvent: (level, type, message) => {
+      const ev = events.add({ level, type, message });
+      api.broadcast({ type: 'event', data: ev });
+    },
+  });
+  const botWalletStatus = async () => {
+    const st = await botWallet.status();
+    return {
+      ...st,
+      mode: engine.botMode,
+      gates: strategies.filter((s) => s.enabled).map(gateFor),
+      liveLimits: { perTradeSol: risk.config.liveMaxSolPerTrade, maxExposureSol: risk.config.liveMaxExposureSol, testSwapSol: TEST_SWAP_SOL },
+      liveOpenPositions: store.openPositions(undefined, 'LIVE').length,
+      orders: orders.recent(10).map((o) => ({ id: o.id, purpose: o.purpose, side: o.side, mint: o.mint, status: o.status, signature: o.signature, error: o.error, createdAt: o.created_at })),
+    };
+  };
   const tokens = new TokenService({ store, candles, gecko: new GeckoTerminalClient(fetchOpt), dex, rug, strategies });
 
   const settings = (): Settings => ({
@@ -169,7 +220,7 @@ export function createCore(opts: CoreOptions): Core {
     ok: true,
     version: CORE_VERSION,
     uptimeS: Math.round((Date.now() - startedAt) / 1000),
-    mode: 'PAPER',
+    mode: engine.botMode,
     state: engine.botState,
   });
 
@@ -207,6 +258,38 @@ export function createCore(opts: CoreOptions): Core {
       notificationSettings: () => notifier.settings,
       setNotificationSettings: (input) => notifier.setSettings(input),
       testNotifications: () => notifier.test(),
+      botWallet: botWalletStatus,
+      botWalletCreate: (pw) => botWallet.create(pw),
+      botWalletImport: (secret, pw) => botWallet.import(secret, pw),
+      botWalletUnlock: async (pw) => {
+        await vault.unlock(pw);
+        return botWalletStatus();
+      },
+      botWalletLock: async () => {
+        if (engine.botMode === 'LIVE') engine.setMode('PAPER');
+        vault.lock();
+        return botWalletStatus();
+      },
+      botWalletExport: async (pw) => ({ backupSecret: await vault.exportSecret(pw) }),
+      whitelistSet: async (addr, pw) => {
+        await botWallet.setWhitelist(addr, pw);
+        return botWalletStatus();
+      },
+      whitelistCancel: async () => {
+        botWallet.cancelPendingWhitelist();
+        return botWalletStatus();
+      },
+      withdraw: (amount, pw) => botWallet.withdraw(amount, pw),
+      testSwap: (pw) => botWallet.testSwap(pw),
+      setMode: async (mode, pw, ack) => {
+        if (mode === 'LIVE') {
+          if (!ack) throw Object.assign(new Error('Bitte die Risiken ausdrücklich bestätigen.'), { code: 'BAD_REQUEST' });
+          if (!pw) throw Object.assign(new Error('Passwort erforderlich.'), { code: 'BAD_REQUEST' });
+          await vault.verifyPassword(pw);
+        }
+        return engine.setMode(mode);
+      },
+      emergency: (sellAll) => engine.emergencyStop(sellAll),
     },
   });
 
@@ -231,6 +314,7 @@ export function createCore(opts: CoreOptions): Core {
     rpc,
     engine,
     notifier,
+    vault,
     async start() {
       const port = await api.listen();
       mainWallet.start();
