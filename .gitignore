@@ -1,0 +1,15 @@
+node_modules/
+dist/
+out/
+release/
+coverage/
+*.log
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+vault*.bin
+.DS_Store
+Thumbs.db
