@@ -76,6 +76,95 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    name: 'bot_paper',
+    sql: `
+      CREATE TABLE seen_tokens (
+        mint TEXT PRIMARY KEY,
+        symbol TEXT,
+        name TEXT,
+        source TEXT NOT NULL,
+        launchpad TEXT,
+        creator TEXT,
+        first_seen_at TEXT NOT NULL
+      );
+      CREATE TABLE candidates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mint TEXT NOT NULL,
+        strategy_id TEXT NOT NULL,
+        symbol TEXT,
+        name TEXT,
+        source TEXT NOT NULL,
+        status TEXT NOT NULL,
+        stage TEXT,
+        reason TEXT,
+        score REAL,
+        score_parts TEXT NOT NULL DEFAULT '[]',
+        filters TEXT NOT NULL DEFAULT '[]',
+        features TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        decided_at TEXT,
+        UNIQUE (mint, strategy_id)
+      );
+      CREATE INDEX idx_candidates_created ON candidates(created_at);
+      CREATE TABLE paper_wallets (
+        strategy_id TEXT PRIMARY KEY,
+        start_sol REAL NOT NULL,
+        cash_sol REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        halted_reason TEXT,
+        halted_day TEXT,
+        consecutive_failures INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE positions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        strategy_id TEXT NOT NULL,
+        mint TEXT NOT NULL,
+        symbol TEXT,
+        decimals INTEGER NOT NULL,
+        mode TEXT NOT NULL,
+        status TEXT NOT NULL,
+        opened_at TEXT NOT NULL,
+        closed_at TEXT,
+        qty REAL NOT NULL,
+        qty_open REAL NOT NULL,
+        cost_sol REAL NOT NULL,
+        entry_price_sol REAL NOT NULL,
+        high_price_sol REAL NOT NULL,
+        last_high_at TEXT NOT NULL,
+        last_price_sol REAL,
+        last_price_at TEXT,
+        last_liquidity_usd REAL,
+        entry_liquidity_usd REAL,
+        exit_cost_pct REAL NOT NULL,
+        tp1_done INTEGER NOT NULL DEFAULT 0,
+        proceeds_sol REAL NOT NULL DEFAULT 0,
+        exit_reason TEXT,
+        entry_reason TEXT,
+        score REAL,
+        features TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX idx_positions_status ON positions(status);
+      CREATE TABLE fills (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        position_id INTEGER NOT NULL REFERENCES positions(id),
+        strategy_id TEXT NOT NULL,
+        ts TEXT NOT NULL,
+        side TEXT NOT NULL,
+        qty REAL NOT NULL,
+        sol_amount REAL NOT NULL,
+        price_sol REAL NOT NULL,
+        fee_sol REAL NOT NULL,
+        source TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        pnl_pct REAL,
+        sol_usd REAL,
+        usd_per_eur REAL
+      );
+      CREATE INDEX idx_fills_ts ON fills(ts);
+    `,
+  },
 ];
 
 export class Db {

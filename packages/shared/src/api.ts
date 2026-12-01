@@ -127,9 +127,141 @@ export const ApiErrorSchema = z.object({
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 
+// ---------------------------------------------------------------- bot (M2)
+
+export const UniverseSchema = z.enum(['migrated', 'trending', 'curve']);
+export type Universe = z.infer<typeof UniverseSchema>;
+
+export const StrategySummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  enabled: z.boolean(),
+  universe: UniverseSchema,
+  startSol: z.number(),
+  cashSol: z.number(),
+  equitySol: z.number(),
+  openPositions: z.number().int(),
+  closedTrades: z.number().int(),
+  realizedSol: z.number(),
+  unrealizedSol: z.number(),
+  todaySol: z.number(),
+  winRate: z.number().nullable(),
+  expectancySol: z.number().nullable(),
+  profitFactor: z.number().nullable(),
+  halted: z.string().nullable(),
+});
+export type StrategySummary = z.infer<typeof StrategySummarySchema>;
+
+export const SourceStatusSchema = z.object({ ok: z.boolean(), detail: z.string() });
+
+export const BotStatusSchema = z.object({
+  state: BotStateSchema,
+  mode: BotModeSchema,
+  startedAt: z.string().nullable(),
+  sources: z.record(z.string(), SourceStatusSchema),
+  strategies: z.array(StrategySummarySchema),
+  observing: z.number().int(),
+  counters: z.object({ seen: z.number().int(), rejected: z.number().int(), bought: z.number().int(), expired: z.number().int() }),
+  solUsd: z.number().nullable(),
+});
+export type BotStatus = z.infer<typeof BotStatusSchema>;
+
+export const FilterResultSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  status: z.enum(['pass', 'fail', 'skip']),
+  detail: z.string(),
+});
+export type FilterResult = z.infer<typeof FilterResultSchema>;
+
+export const ScorePartSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  weight: z.number(),
+  /** Normalised 0..1, null = no data (excluded from the score). */
+  value: z.number().nullable(),
+  points: z.number(),
+});
+export type ScorePart = z.infer<typeof ScorePartSchema>;
+
+export const CandidateStatusSchema = z.enum(['observing', 'rejected', 'bought', 'expired']);
+export const CandidateSchema = z.object({
+  id: z.number().int(),
+  mint: z.string(),
+  symbol: z.string().nullable(),
+  name: z.string().nullable(),
+  source: z.string(),
+  strategyId: z.string(),
+  status: CandidateStatusSchema,
+  stage: z.string().nullable(),
+  reason: z.string().nullable(),
+  score: z.number().nullable(),
+  scoreParts: z.array(ScorePartSchema),
+  filters: z.array(FilterResultSchema),
+  features: z.record(z.string(), z.union([z.number(), z.string(), z.boolean(), z.null()])),
+  createdAt: z.string(),
+  decidedAt: z.string().nullable(),
+});
+export type Candidate = z.infer<typeof CandidateSchema>;
+
+export const PositionSchema = z.object({
+  id: z.number().int(),
+  strategyId: z.string(),
+  mint: z.string(),
+  symbol: z.string().nullable(),
+  mode: BotModeSchema,
+  status: z.enum(['open', 'closed']),
+  openedAt: z.string(),
+  closedAt: z.string().nullable(),
+  qty: z.number(),
+  qtyOpen: z.number(),
+  costSol: z.number(),
+  entryPriceSol: z.number(),
+  lastPriceSol: z.number().nullable(),
+  lastPriceAt: z.string().nullable(),
+  highPriceSol: z.number(),
+  valueSol: z.number().nullable(),
+  realizedSol: z.number(),
+  pnlSol: z.number().nullable(),
+  pnlPct: z.number().nullable(),
+  stopPriceSol: z.number(),
+  tp1PriceSol: z.number().nullable(),
+  tp1Done: z.boolean(),
+  exitReason: z.string().nullable(),
+  entryReason: z.string().nullable(),
+  score: z.number().nullable(),
+});
+export type Position = z.infer<typeof PositionSchema>;
+
+export const TradeEventSchema = z.object({
+  id: z.number().int(),
+  ts: z.string(),
+  positionId: z.number().int(),
+  strategyId: z.string(),
+  mint: z.string(),
+  symbol: z.string().nullable(),
+  side: z.enum(['buy', 'sell']),
+  solAmount: z.number(),
+  qty: z.number(),
+  priceSol: z.number(),
+  feeSol: z.number(),
+  reason: z.string(),
+  pnlPct: z.number().nullable(),
+  source: z.string(),
+  mode: BotModeSchema,
+});
+export type TradeEvent = z.infer<typeof TradeEventSchema>;
+
+export const BotCommandSchema = z.object({ command: z.enum(['start', 'pause', 'stop']) });
+
 export const StreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), data: HealthSchema }),
   z.object({ type: z.literal('wallet.main'), data: WalletOverviewSchema }),
   z.object({ type: z.literal('settings'), data: SettingsSchema }),
+  z.object({ type: z.literal('bot.status'), data: BotStatusSchema }),
+  z.object({ type: z.literal('candidate'), data: CandidateSchema }),
+  z.object({ type: z.literal('position'), data: PositionSchema }),
+  z.object({ type: z.literal('trade'), data: TradeEventSchema }),
 ]);
 export type StreamEvent = z.infer<typeof StreamEventSchema>;

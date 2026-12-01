@@ -15,6 +15,15 @@ import { endpointLabel, RpcPool, type RpcEndpoint } from './solana/rpcPool.js';
 import { Db } from './store/db.js';
 import { FxRepo, SettingsRepo, TokenMetaRepo, WalletSnapshotRepo, WalletValueHistoryRepo } from './store/repos.js';
 import { MainWalletService } from './wallet/mainWalletService.js';
+import { BotEngine, type EngineTimings } from './bot/engine.js';
+import { PaperExecutor, seededRng } from './bot/paperExecutor.js';
+import { PaperStore } from './bot/paperStore.js';
+import { DEFAULT_RISK_LIMITS, RiskGuard } from './bot/risk.js';
+import { DEFAULT_STRATEGIES, type StrategyConfig } from './bot/strategy.js';
+import { sleep } from './infra/backoff.js';
+import { PumpPortalFeed } from './feeds/pumpportal.js';
+import { DexScreenerClient } from './market/dexscreener.js';
+import { RugCheckClient } from './market/rugcheck.js';
 import { WalletReader } from './wallet/walletReader.js';
 
 export const CORE_VERSION = '0.1.0';
@@ -27,6 +36,11 @@ export interface CoreOptions {
   fetchFn?: FetchFn;
   logSinks?: LogSink[];
   dbPath?: string;
+  strategies?: StrategyConfig[];
+  /** Disable the PumpPortal WebSocket (tests). */
+  disableFeed?: boolean;
+  paper?: { latencyMs?: number; failRate?: number; seed?: number };
+  timings?: Partial<EngineTimings>;
 }
 
 export interface Core {
@@ -36,6 +50,7 @@ export interface Core {
   readonly db: Db;
   readonly mainWallet: MainWalletService;
   readonly rpc: RpcPool;
+  readonly engine: BotEngine;
   start(): Promise<{ port: number }>;
   stop(): Promise<void>;
 }
@@ -93,6 +108,45 @@ export function createCore(opts: CoreOptions): Core {
     minManualRefreshMs: config.wallet.minManualRefreshMs,
   });
 
+  // ---------------------------------------------------------------- bot (PAPER)
+  const strategies = opts.strategies ?? DEFAULT_STRATEGIES;
+  const store = new PaperStore(db);
+  const risk = new RiskGuard(DEFAULT_RISK_LIMITS);
+  const fetchOpt = opts.fetchFn ? { fetchFn: opts.fetchFn } : {};
+  const executor = new PaperExecutor({
+    risk,
+    jupiter,
+    latencyMs: opts.paper?.latencyMs ?? 1500,
+    failRate: opts.paper?.failRate ?? 0.05,
+    rng: seededRng(opts.paper?.seed ?? Date.now()),
+    sleep: (ms) => sleep(ms),
+  });
+  let engineRef: BotEngine | null = null;
+  const feed = opts.disableFeed
+    ? null
+    : new PumpPortalFeed({
+        getApiKey: () => secrets.get('pumpPortalApiKey'),
+        logger: logger.child({ mod: 'pumpportal' }),
+        wantNewTokens: () => strategies.some((s) => s.enabled && s.universe === 'curve'),
+        onNewToken: (e) => engineRef?.discover({ mint: e.mint, source: 'new', symbol: e.symbol, name: e.name, creator: e.creator, launchpad: 'pump.fun', createdAt: new Date().toISOString() }),
+        onMigration: (e) => engineRef?.discover({ mint: e.mint, source: 'migration', launchpad: 'pump.fun', graduatedAt: new Date().toISOString() }),
+      });
+  const engine = new BotEngine({
+    store,
+    risk,
+    executor,
+    jupiter,
+    dex: new DexScreenerClient(fetchOpt),
+    rug: new RugCheckClient(fetchOpt),
+    feed,
+    strategies,
+    logger: logger.child({ mod: 'bot' }),
+    emit: (ev) => api.broadcast(ev),
+    usdPerEur: () => fx.cachedRate(),
+    ...(opts.timings ? { timings: opts.timings } : {}),
+  });
+  engineRef = engine;
+
   const settings = (): Settings => ({
     mainWalletAddress: mainWallet.address,
     secrets: secrets.status(),
@@ -103,7 +157,7 @@ export function createCore(opts: CoreOptions): Core {
     version: CORE_VERSION,
     uptimeS: Math.round((Date.now() - startedAt) / 1000),
     mode: 'PAPER',
-    state: 'stopped',
+    state: engine.botState,
   });
 
   const api = new ApiServer({
@@ -127,6 +181,13 @@ export function createCore(opts: CoreOptions): Core {
         return mainWallet.overview;
       },
       mainWalletHistory: (range) => mainWallet.history(range),
+      botStatus: () => engine.status(),
+      botCommand: (cmd) => engine.command(cmd),
+      candidates: (limit) => store.candidates(limit),
+      positions: (limit) => engine.positions(limit),
+      trades: (limit) => store.trades(limit),
+      sellPosition: (id) => engine.manualSell(id),
+      strategies: () => strategies,
     },
   });
 
@@ -149,13 +210,16 @@ export function createCore(opts: CoreOptions): Core {
     db,
     mainWallet,
     rpc,
+    engine,
     async start() {
       const port = await api.listen();
       mainWallet.start();
+      engine.init();
       logger.info('core started', { port, rpc: rpc.labels, usingPublicRpc: rpcSetup.usingPublic });
       return { port };
     },
     async stop() {
+      engine.shutdown();
       mainWallet.stop();
       await api.close();
       db.close();

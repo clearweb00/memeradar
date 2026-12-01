@@ -32,6 +32,11 @@ export class FxService {
     this.cached = opts.repo.latest(FX_PAIR_EUR_USD);
   }
 
+  /** Last known rate without network access. */
+  cachedRate(): number | null {
+    return this.cached?.rate ?? null;
+  }
+
   /** Returns the latest known rate; refreshes from the ECB at most every `maxAgeMs`. */
   async usdPerEur(): Promise<FxRate | undefined> {
     const now = (this.opts.now ?? Date.now)();

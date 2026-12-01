@@ -14,12 +14,17 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import {
   API_PREFIX,
+  BotCommandSchema,
   HistoryRangeSchema,
   SetMainWalletRequestSchema,
   WS_AUTH_PREFIX,
   WS_PROTOCOL,
   type ApiErrorCode,
+  type BotStatus,
+  type Candidate,
   type Health,
+  type Position,
+  type TradeEvent,
   type Settings,
   type HistoryRange,
   type StreamEvent,
@@ -37,6 +42,13 @@ export interface ApiHandlers {
   setMainWallet(address: string): Promise<Settings>;
   mainWallet(refresh: boolean): Promise<WalletOverview | undefined>;
   mainWalletHistory(range: HistoryRange): WalletHistory;
+  botStatus(): BotStatus;
+  botCommand(command: 'start' | 'pause' | 'stop'): BotStatus;
+  candidates(limit: number): Candidate[];
+  positions(limit: number): Position[];
+  trades(limit: number): TradeEvent[];
+  sellPosition(id: number): Promise<Position>;
+  strategies(): unknown;
 }
 
 export class HttpError extends Error {
@@ -178,8 +190,26 @@ export class ApiServer {
           if (!range.success) throw new HttpError(400, 'BAD_REQUEST', 'Ungültiger Zeitraum');
           return this.json(res, 200, h.mainWalletHistory(range.data));
         }
-        default:
+        case `GET ${API_PREFIX}/bot/status`:
+          return this.json(res, 200, h.botStatus());
+        case `POST ${API_PREFIX}/bot/command`: {
+          const body = BotCommandSchema.safeParse(await this.readJson(req));
+          if (!body.success) throw new HttpError(400, 'BAD_REQUEST', 'Ungültiger Befehl');
+          return this.json(res, 200, h.botCommand(body.data.command));
+        }
+        case `GET ${API_PREFIX}/bot/candidates`:
+          return this.json(res, 200, h.candidates(limitParam(url, 200)));
+        case `GET ${API_PREFIX}/bot/positions`:
+          return this.json(res, 200, h.positions(limitParam(url, 200)));
+        case `GET ${API_PREFIX}/bot/trades`:
+          return this.json(res, 200, h.trades(limitParam(url, 500)));
+        case `GET ${API_PREFIX}/bot/strategies`:
+          return this.json(res, 200, h.strategies());
+        default: {
+          const sell = /^POST \/api\/v1\/bot\/positions\/(\d{1,10})\/sell$/.exec(route);
+          if (sell) return this.json(res, 200, await h.sellPosition(Number(sell[1])));
           throw new HttpError(404, 'NOT_FOUND', 'Unbekannter Endpunkt');
+        }
       }
     } catch (err) {
       const e =
@@ -226,6 +256,11 @@ export class ApiServer {
   }
 }
 
+function limitParam(url: URL, max: number): number {
+  const n = Number(url.searchParams.get('limit') ?? 100);
+  return Number.isInteger(n) && n > 0 ? Math.min(n, max) : 100;
+}
+
 function mapDomainError(err: unknown): HttpError | null {
   const code = (err as { code?: string } | null)?.code;
   switch (code) {
@@ -239,6 +274,8 @@ function mapDomainError(err: unknown): HttpError | null {
       return new HttpError(400, 'INVALID_ADDRESS', 'Keine gültige Solana-Adresse.');
     case 'NO_MAIN_WALLET':
       return new HttpError(404, 'NO_MAIN_WALLET', 'Keine Hauptwallet hinterlegt');
+    case 'NOT_FOUND':
+      return new HttpError(404, 'NOT_FOUND', (err as Error).message);
     default:
       if (err instanceof Error && err.name === 'AllEndpointsFailedError') {
         return new HttpError(502, 'UPSTREAM_ERROR', 'Kein RPC-Endpunkt erreichbar');

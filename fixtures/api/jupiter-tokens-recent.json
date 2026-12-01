@@ -1,0 +1,329 @@
+[
+ {
+  "id": "BznHRRmmEiZzKe3NFzTQEApBxAChY24jh8SsLnPmpump",
+  "name": "GainBro",
+  "symbol": "GNB",
+  "icon": "https://static.datapi.jup.ag/token-icons/4ff343f51873ee4fc826f5fa613752ae0c12d7e816920d05fbbfaafeb064524b.webp",
+  "decimals": 6,
+  "dev": "3s77Zcndh3EnC3GiS4XmCUy3nS833oRbBEP6Qr1jG471",
+  "circSupply": 1000000000,
+  "totalSupply": 2000000000,
+  "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  "launchpad": "pump.fun",
+  "fdv": 4139.218257365572,
+  "mcap": 2069.609128682786,
+  "usdPrice": 2.0696091286827858e-06,
+  "priceBlockId": 476272576,
+  "liquidity": 1763.3597187386495,
+  "stats5m": {
+   "buyVolume": 4.908229640170776,
+   "sellVolume": 1.0056961654007166,
+   "numBuys": 1,
+   "numSells": 1
+  },
+  "stats1h": {
+   "buyVolume": 4.908229640170776,
+   "sellVolume": 1.0056961654007166,
+   "numBuys": 1,
+   "numSells": 1
+  },
+  "stats6h": {
+   "buyVolume": 4.908229640170776,
+   "sellVolume": 1.0056961654007166,
+   "numBuys": 1,
+   "numSells": 1
+  },
+  "stats24h": {
+   "buyVolume": 4.908229640170776,
+   "sellVolume": 1.0056961654007166,
+   "numBuys": 1,
+   "numSells": 1
+  },
+  "firstPool": {
+   "id": "BznHRRmmEiZzKe3NFzTQEApBxAChY24jh8SsLnPmpump",
+   "createdAt": "2026-12-01T18:50:11Z"
+  },
+  "audit": {
+   "mintAuthorityDisabled": true,
+   "freezeAuthorityDisabled": true,
+   "devBalancePercentage": 0.11878786706834998,
+   "devMints": 16
+  },
+  "organicScore": 0,
+  "organicScoreLabel": "low",
+  "tags": [
+   "unknown",
+   "token-2022"
+  ],
+  "createdAt": "2026-12-01T18:50:11Z",
+  "updatedAt": "2026-12-01T18:50:12.191462369Z"
+ },
+ {
+  "id": "HQoK4DJw9veM3ZW84n4zg4Mj5w78a17W1Px3saHDpump",
+  "name": "F...",
+  "symbol": "YOU",
+  "icon": "https://static.datapi.jup.ag/token-icons/302590ec17bd3f1d24d754dc423e9af87e0e57945e7815cc8db801e31fc4c9ed.webp",
+  "decimals": 6,
+  "dev": "33J5VtscmqQW1PPifj32NPT2wUHdCUJpV5infbVYhqNi",
+  "circSupply": 1000000000,
+  "totalSupply": 2000000000,
+  "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  "launchpad": "pump.fun",
+  "holderCount": 3,
+  "fdv": 4136.15608745582,
+  "mcap": 2068.07804372791,
+  "usdPrice": 2.06807804372791e-06,
+  "priceBlockId": 476272570,
+  "stats5m": {
+   "buyVolume": 7.176386096422038,
+   "numBuys": 1
+  },
+  "stats1h": {
+   "buyVolume": 7.176386096422038,
+   "numBuys": 1
+  },
+  "stats6h": {
+   "buyVolume": 7.176386096422038,
+   "numBuys": 1
+  },
+  "stats24h": {
+   "buyVolume": 7.176386096422038,
+   "numBuys": 1
+  },
+  "firstPool": {
+   "id": "HQoK4DJw9veM3ZW84n4zg4Mj5w78a17W1Px3saHDpump",
+   "createdAt": "2026-12-01T18:50:10Z"
+  },
+  "audit": {
+   "mintAuthorityDisabled": true,
+   "freezeAuthorityDisabled": true,
+   "devBalancePercentage": 0.17350375432364998,
+   "devMints": 22
+  },
+  "organicScore": 0,
+  "organicScoreLabel": "low",
+  "tags": [
+   "unknown",
+   "token-2022"
+  ],
+  "createdAt": "2026-12-01T18:50:10Z",
+  "updatedAt": "2026-12-01T18:50:11.119066458Z"
+ },
+ {
+  "id": "DU7yNvaHYB8QY7R4fC4LwbkQ4kDQoGdsiAQB1LpVMJgY",
+  "name": "Elon Coin",
+  "symbol": "ELON",
+  "icon": "https://static.datapi.jup.ag/token-icons/7abd6f1c51679a576cd6d395da7b6175d7d15d474e72af490340210682c00020.webp",
+  "decimals": 6,
+  "twitter": "https://x.com/audacity_work/status/2127837566082928660",
+  "dev": "24Kdmx7zojS6XcgMVnCKvseBchtc9Ew4ip7a5UGsWwn4",
+  "circSupply": 1000000000,
+  "totalSupply": 1000000000,
+  "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  "launchpad": "pump.fun",
+  "holderCount": 8,
+  "fdv": 4588.749937532297,
+  "mcap": 4588.749937532297,
+  "usdPrice": 4.588749937532297e-06,
+  "priceBlockId": 476272579,
+  "liquidity": 3813.146103392207,
+  "stats5m": {
+   "priceChange": 0.4414036150795667,
+   "liquidityChange": -4.802421129660198,
+   "buyVolume": 1333.593141629267,
+   "sellVolume": 779.6949555512099,
+   "numBuys": 10,
+   "numSells": 6,
+   "numTraders": 9,
+   "numNetBuyers": 7
+  },
+  "stats1h": {
+   "priceChange": 0.4414036150795667,
+   "liquidityChange": -4.802421129660198,
+   "buyVolume": 1333.593141629267,
+   "sellVolume": 779.6949555512099,
+   "numBuys": 10,
+   "numSells": 6,
+   "numTraders": 9,
+   "numNetBuyers": 7
+  },
+  "stats6h": {
+   "priceChange": 0.4414036150795667,
+   "liquidityChange": -4.802421129660198,
+   "buyVolume": 1333.593141629267,
+   "sellVolume": 779.6949555512099,
+   "numBuys": 10,
+   "numSells": 6,
+   "numTraders": 9,
+   "numNetBuyers": 7
+  },
+  "stats24h": {
+   "priceChange": 0.4414036150795667,
+   "liquidityChange": -4.802421129660198,
+   "buyVolume": 1333.593141629267,
+   "sellVolume": 779.6949555512099,
+   "numBuys": 10,
+   "numSells": 6,
+   "numTraders": 9,
+   "numNetBuyers": 7
+  },
+  "firstPool": {
+   "id": "DU7yNvaHYB8QY7R4fC4LwbkQ4kDQoGdsiAQB1LpVMJgY",
+   "createdAt": "2026-12-01T18:50:04Z"
+  },
+  "audit": {
+   "mintAuthorityDisabled": true,
+   "freezeAuthorityDisabled": true,
+   "topHoldersPercentage": 27.7762932740371,
+   "devMints": 2
+  },
+  "organicScore": 0,
+  "organicScoreLabel": "low",
+  "tags": [
+   "unknown",
+   "token-2022"
+  ],
+  "createdAt": "2026-12-01T18:50:04Z",
+  "updatedAt": "2026-12-01T18:50:12.64748634Z"
+ },
+ {
+  "id": "47Fj3nAsXNnQ1LzhnEfPNsiwFGZm6ehyUeL4r9LLpump",
+  "name": "Zinder",
+  "symbol": "ZINDER",
+  "icon": "https://static.datapi.jup.ag/token-icons/a930eb6a74d6dac1194d10632e62397b9848efc6cfc4c2b7e4541113a1acbfe2.webp",
+  "decimals": 6,
+  "twitter": "https://x.com/ZcashFoundation/status/2127837565101175232",
+  "website": "https://zfnd.org/zinder-one-index-for-every-wallet-explorer-and-operator/",
+  "dev": "FjLaZ7j3S9YFuvzc9YQvKVvvBneSTMoX9puBxNJ183e5",
+  "circSupply": 1000000000,
+  "totalSupply": 1000000000,
+  "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  "launchpad": "pump.fun",
+  "holderCount": 2,
+  "fdv": 3050.814249772847,
+  "mcap": 3050.814249772847,
+  "usdPrice": 3.050814249772847e-06,
+  "priceBlockId": 476272538,
+  "stats5m": {
+   "buyVolume": 7.15889708220077,
+   "numBuys": 1,
+   "numTraders": 1,
+   "numNetBuyers": 1
+  },
+  "stats1h": {
+   "buyVolume": 7.15889708220077,
+   "numBuys": 1,
+   "numTraders": 1,
+   "numNetBuyers": 1
+  },
+  "stats6h": {
+   "buyVolume": 7.15889708220077,
+   "numBuys": 1,
+   "numTraders": 1,
+   "numNetBuyers": 1
+  },
+  "stats24h": {
+   "buyVolume": 7.15889708220077,
+   "numBuys": 1,
+   "numTraders": 1,
+   "numNetBuyers": 1
+  },
+  "firstPool": {
+   "id": "47Fj3nAsXNnQ1LzhnEfPNsiwFGZm6ehyUeL4r9LLpump",
+   "createdAt": "2026-12-01T18:50:03Z"
+  },
+  "audit": {
+   "mintAuthorityDisabled": true,
+   "freezeAuthorityDisabled": true,
+   "devBalancePercentage": 0.2346552918695,
+   "devMints": 34
+  },
+  "organicScore": 0,
+  "organicScoreLabel": "low",
+  "tags": [
+   "unknown",
+   "token-2022"
+  ],
+  "createdAt": "2026-12-01T18:50:03Z",
+  "updatedAt": "2026-12-01T18:50:04.119145079Z"
+ },
+ {
+  "id": "Gv1mGiEYqcLLPD67UiewFz9FvK7kPG9HJ7Ns4htVpump",
+  "name": "Cat Tyson",
+  "symbol": "Tyson",
+  "icon": "https://static.datapi.jup.ag/token-icons/54703ccd36559fd56acc89e28592b8904fb365fad2249fa2af92d7c77e0b795d.webp",
+  "decimals": 6,
+  "twitter": "https://x.com/bakkarabua67929/status/2127316451111678173",
+  "dev": "8WZwQJna2Kc9212usM2GhQSknk8sec5qScsq9FU29iLV",
+  "circSupply": 1000000000,
+  "totalSupply": 2000000000,
+  "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  "launchpad": "pump.fun",
+  "holderCount": 5,
+  "fdv": 1371.8171029140449,
+  "mcap": 685.9085514570224,
+  "usdPrice": 6.859085514570224e-07,
+  "priceBlockId": 476272578,
+  "liquidity": 775.4777972629907,
+  "stats5m": {
+   "priceChange": -75.30973986833965,
+   "liquidityChange": -23.646189665957618,
+   "buyVolume": 29.408846208125773,
+   "sellVolume": 22.114316935056536,
+   "numBuys": 15,
+   "numSells": 8,
+   "numTraders": 3,
+   "numNetBuyers": 1
+  },
+  "stats1h": {
+   "priceChange": -75.30973986833965,
+   "liquidityChange": -23.646189665957618,
+   "buyVolume": 29.408846208125773,
+   "sellVolume": 22.114316935056536,
+   "numBuys": 15,
+   "numSells": 8,
+   "numTraders": 3,
+   "numNetBuyers": 1
+  },
+  "stats6h": {
+   "priceChange": -75.30973986833965,
+   "liquidityChange": -23.646189665957618,
+   "buyVolume": 29.408846208125773,
+   "sellVolume": 22.114316935056536,
+   "numBuys": 15,
+   "numSells": 8,
+   "numTraders": 3,
+   "numNetBuyers": 1
+  },
+  "stats24h": {
+   "priceChange": -75.30973986833965,
+   "liquidityChange": -23.646189665957618,
+   "buyVolume": 29.408846208125773,
+   "sellVolume": 22.114316935056536,
+   "numBuys": 15,
+   "numSells": 8,
+   "numTraders": 3,
+   "numNetBuyers": 1
+  },
+  "firstPool": {
+   "id": "Gv1mGiEYqcLLPD67UiewFz9FvK7kPG9HJ7Ns4htVpump",
+   "createdAt": "2026-12-01T18:50:02Z"
+  },
+  "audit": {
+   "mintAuthorityDisabled": true,
+   "freezeAuthorityDisabled": true,
+   "topHoldersPercentage": 50.1365469075582,
+   "devBalancePercentage": 0.22764269841959997,
+   "devMigrations": 137,
+   "devMints": 5392
+  },
+  "organicScore": 0,
+  "organicScoreLabel": "low",
+  "tags": [
+   "unknown",
+   "token-2022"
+  ],
+  "createdAt": "2026-12-01T18:50:02Z",
+  "updatedAt": "2026-12-01T18:50:12.443875668Z"
+ }
+]
