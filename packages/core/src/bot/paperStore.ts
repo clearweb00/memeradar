@@ -437,4 +437,33 @@ export class PaperStore {
   private partialRealized(strategyId: string): number {
     return this.openPositions(strategyId).reduce((s, p) => s + p.proceeds_sol - (p.cost_sol * (p.qty - p.qty_open)) / p.qty, 0);
   }
+
+  // ------------------------------------------------------------ per-token views (M3)
+  setPairAddress(mint: string, pairAddress: string): void {
+    this.db.raw.prepare('UPDATE seen_tokens SET pair_address = ? WHERE mint = ? AND (pair_address IS NULL OR pair_address != ?)').run(pairAddress, mint, pairAddress);
+  }
+
+  tokenInfo(mint: string): { symbol: string | null; name: string | null; pairAddress: string | null } | undefined {
+    const r = this.db.raw.prepare('SELECT symbol, name, pair_address FROM seen_tokens WHERE mint = ?').get(mint) as
+      | { symbol: string | null; name: string | null; pair_address: string | null }
+      | undefined;
+    return r ? { symbol: r.symbol, name: r.name, pairAddress: r.pair_address } : undefined;
+  }
+
+  candidatesForMint(mint: string): Candidate[] {
+    return (this.db.raw.prepare('SELECT * FROM candidates WHERE mint = ? ORDER BY id DESC LIMIT 20').all(mint) as Record<string, unknown>[]).map((r) =>
+      this.toCandidate(r),
+    );
+  }
+
+  positionsForMint(mint: string): PositionRow[] {
+    return this.db.raw.prepare('SELECT * FROM positions WHERE mint = ? ORDER BY id DESC LIMIT 20').all(mint) as unknown as PositionRow[];
+  }
+
+  tradesForMint(mint: string): TradeEvent[] {
+    const rows = this.db.raw
+      .prepare(`SELECT f.*, p.mint, p.symbol, p.mode FROM fills f JOIN positions p ON p.id = f.position_id WHERE p.mint = ? ORDER BY f.id DESC LIMIT 100`)
+      .all(mint) as Record<string, unknown>[];
+    return rows.map((r) => this.toTrade(r));
+  }
 }

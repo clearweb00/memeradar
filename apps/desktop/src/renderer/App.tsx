@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { TokenDetailModal } from './components/TokenDetail';
+import { FeedPage } from './pages/Feed';
 import { useLiveState } from './api';
 import { Ticker } from './components/Widgets';
 import { api } from './api';
@@ -14,7 +16,7 @@ const NAV: { id: Page; icon: string; label: string; milestone?: string }[] = [
   { id: 'dashboard', icon: '📊', label: 'Dashboard' },
   { id: 'scanner', icon: '🔭', label: 'Scanner' },
   { id: 'positions', icon: '🎯', label: 'Positionen' },
-  { id: 'feed', icon: '⚡', label: 'Live-Feed', milestone: 'M3' },
+  { id: 'feed', icon: '⚡', label: 'Live-Feed' },
   { id: 'history', icon: '📜', label: 'Verlauf', milestone: 'M5' },
   { id: 'settings', icon: '⚙️', label: 'Einstellungen' },
 ];
@@ -25,6 +27,10 @@ const STATE_LABEL = { stopped: '😴 Bot schläft', running: '🟢 Bot jagt', pa
 export function App() {
   const [page, setPage] = useState<Page>('dashboard');
   const [live, patch] = useLiveState();
+  const [tokenMint, setTokenMint] = useState<string | null>(null);
+  const openToken = useCallback((mint: string) => setTokenMint(mint), []);
+  const closeToken = useCallback(() => setTokenMint(null), []);
+  useEffect(() => window.memeradar.onOpenToken((mint) => setTokenMint(mint)), []);
   const mode = live.health?.mode ?? 'PAPER';
   const openCount = live.positions.filter((p) => p.status === 'open').length;
 
@@ -45,6 +51,7 @@ export function App() {
               <span className="grow">{n.label}</span>
               {n.id === 'positions' && openCount > 0 && <span className="nav-tag hot">{openCount}</span>}
               {n.id === 'scanner' && (live.bot?.observing ?? 0) > 0 && <span className="nav-tag">{live.bot?.observing}</span>}
+              {n.id === 'feed' && live.trades.length > 0 && <span className="nav-tag">{live.trades.length}</span>}
               {n.milestone && <span className="nav-tag">{n.milestone}</span>}
             </button>
           ))}
@@ -69,13 +76,14 @@ export function App() {
         </header>
 
         {page === 'dashboard' && <Ticker overview={live.mainWallet} />}
-        {page === 'dashboard' && <Dashboard live={live} goToSettings={() => setPage('settings')} />}
+        {page === 'dashboard' && <Dashboard live={live} goToSettings={() => setPage('settings')} openToken={openToken} />}
         {page === 'settings' && <SettingsPage live={live} onSettings={(s) => patch({ settings: s })} />}
-        {page === 'scanner' && <ScannerPage live={live} onStart={() => void api.botCommand('start')} />}
-        {page === 'positions' && <PositionsPage live={live} />}
-        {page === 'feed' && <Placeholder icon="⚡" title="Live-Feed" milestone="M3" text="„Bought $TOKEN – 0,2 SOL“ / „Sold $TOKEN – +35 %“ mit Grund, Zeit und Solscan-Link." />}
+        {page === 'scanner' && <ScannerPage live={live} onStart={() => void api.botCommand('start')} openToken={openToken} />}
+        {page === 'positions' && <PositionsPage live={live} openToken={openToken} />}
+        {page === 'feed' && <FeedPage live={live} openToken={openToken} />}
         {page === 'history' && <Placeholder icon="📜" title="Verlauf" milestone="M5" text="Abgeschlossene Trades mit Filtern und CSV-Export inklusive EUR-Werten (Steuer)." />}
       </main>
+      {tokenMint && <TokenDetailModal mint={tokenMint} onClose={closeToken} />}
     </div>
   );
 }

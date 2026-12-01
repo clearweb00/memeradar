@@ -1,6 +1,6 @@
 # MemeRadar – PLAN.md (Meilenstein M0)
 
-Stand: 01.12.2026 · Status: **M0, M1 freigegeben · Design-Update · M2 fertig, wartet auf Freigabe**
+Stand: 01.12.2026 · Status: **M0–M2 freigegeben · M3 fertig, wartet auf Freigabe**
 
 > **Wichtig vorab:** Diese App automatisiert hochriskanten Handel. Die
 > Recherche unten zeigt: Die große Mehrheit der Memecoin-Käufer verliert Geld,
@@ -651,6 +651,32 @@ Exit-Orders haben im Rate-Limiter immer Vorrang.
 - Der PumpPortal-Stream konnte in der Entwicklungsumgebung nicht live getestet werden (der Proxy lässt keine
   WebSockets durch). Getestet ist er gegen einen lokalen WebSocket-Server, der Live-Test erfolgt auf dem PC
   des Nutzers.
+
+### 7.2 Umsetzungsstand M3 (01.12.2026)
+
+**Umgesetzt:**
+
+- Token-Detail mit Candlestick-Chart (Lightweight Charts v5): Kauf- und Verkaufsmarker, Linien für Einstieg, Stop
+  und TP1, 1/5/15 Min.
+- Kerzenquellen:
+  - Historie: GeckoTerminal-OHLCV mit `currency=token`, also Preise in SOL.
+  - Live: eigene 1-Minuten-Kerzen aus den DexScreener-Snapshots, gespeichert in SQLite und nach 14 Tagen
+    bereinigt.
+- Live-Feed mit Trades und System-Ereignissen, gespeichert im Event-Log und live per Stream.
+- Benachrichtigungen:
+  - Der Core meldet an den Electron-Hauptprozess, der native Toasts zeigt; ein Klick öffnet den Token.
+  - Telegram per Bot-API. Das Bot-Token ist ein verschlüsseltes Secret und erscheint nie in Logs oder
+    Fehlertexten (getestet).
+  - Was benachrichtigt, ist pro Ereignisart und Kanal einstellbar.
+
+**Hinweise:**
+
+- **GeckoTerminal** (öffentliche API) lieferte im Test schon beim zweiten Aufruf HTTP 429. Deshalb:
+  - Abruf nur beim Öffnen eines Charts, 60 s Cache, höchstens 8 Aufrufe/Min.
+  - Nach einem Rate-Limit 60 s Pause.
+  - Fällt die Historie aus, zeigt der Chart die eigenen Kerzen.
+- Native Toasts habe ich unter Linux/Xvfb ausgelöst. Die Darstellung im Windows-Aktionscenter prüft der Nutzer
+  (AppUserModelID ist gesetzt).
 
 ## 8. Risiken und Gegenmaßnahmen
 

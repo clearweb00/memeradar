@@ -6,7 +6,7 @@ import { AllocationBar, Delta, Movers, TokenAvatar, tokenLabel } from '../compon
 import type { BotStatus, TradeEvent } from '@memeradar/shared';
 import { fmtAmount, fmtClock, fmtEur, fmtEurShort, fmtPrice, fmtSignedEur, fmtSignedSol, fmtSol, fmtTime, fmtUsd, shortAddr } from '../format';
 
-export function Dashboard({ live, goToSettings }: { live: LiveState; goToSettings: () => void }) {
+export function Dashboard({ live, goToSettings, openToken }: { live: LiveState; goToSettings: () => void; openToken: (mint: string) => void }) {
   const w = live.mainWallet;
   const hasWallet = Boolean(live.settings?.mainWalletAddress);
 
@@ -17,7 +17,7 @@ export function Dashboard({ live, goToSettings }: { live: LiveState; goToSetting
   const botCards = (
     <div className="grid grid-2">
       <TournamentCard bot={bot} />
-      <TradesCard trades={live.trades} />
+      <TradesCard trades={live.trades} openToken={openToken} />
     </div>
   );
 
@@ -173,7 +173,7 @@ function TournamentCard({ bot }: { bot: BotStatus | null }) {
   );
 }
 
-function TradesCard({ trades }: { trades: TradeEvent[] }) {
+function TradesCard({ trades, openToken }: { trades: TradeEvent[]; openToken: (mint: string) => void }) {
   const rows = trades.slice(0, 8);
   return (
     <section className="card">
@@ -186,7 +186,7 @@ function TradesCard({ trades }: { trades: TradeEvent[] }) {
       ) : (
         <div className="movers">
           {rows.map((t) => (
-            <div key={t.id} className="mover" title={t.reason}>
+            <div key={t.id} className="mover clickable" title={t.reason} onClick={() => openToken(t.mint)}>
               <TokenAvatar symbol={t.symbol ?? t.mint.slice(0, 4)} />
               <div>
                 <div className="nm">

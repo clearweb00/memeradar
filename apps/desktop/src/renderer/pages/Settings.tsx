@@ -1,18 +1,26 @@
 import { useEffect, useState } from 'react';
-import { detectSecretInput, validateMainWalletInput, type SecretName, type Settings } from '@memeradar/shared';
+import {
+  detectSecretInput,
+  validateMainWalletInput,
+  type NotificationSettings,
+  type SecretName,
+  type Settings,
+} from '@memeradar/shared';
 import { api, ApiRequestError, type LiveState } from '../api';
 
 const SECRET_FIELDS: { name: SecretName; label: string; placeholder: string; hint: string }[] = [
   { name: 'rpcPrimaryUrl', label: 'RPC-URL (primär)', placeholder: 'https://mainnet.helius-rpc.com/?api-key=…', hint: 'z. B. Helius. Enthält meist den API-Key.' },
   { name: 'rpcSecondaryUrl', label: 'RPC-URL (Failover)', placeholder: 'https://…', hint: 'Zweiter Anbieter für Ausfälle.' },
   { name: 'jupiterApiKey', label: 'Jupiter API-Key', placeholder: 'jup_…', hint: 'Von developers.jup.ag/portal (Free: 60 Anfragen/Min).' },
-  { name: 'pumpPortalApiKey', label: 'PumpPortal API-Key', placeholder: '…', hint: 'Für Trade-Streams (ab M2).' },
+  { name: 'pumpPortalApiKey', label: 'PumpPortal API-Key', placeholder: '…', hint: 'Für den Token-Stream (Migrationen, Trade-Daten).' },
+  { name: 'telegramBotToken', label: 'Telegram-Bot-Token', placeholder: '123456789:AA…', hint: 'Optional, für Push-Nachrichten. Von @BotFather.' },
 ];
 
 export function SettingsPage({ live, onSettings }: { live: LiveState; onSettings: (s: Settings) => void }) {
   return (
     <div className="stack">
       <MainWalletSection current={live.settings?.mainWalletAddress ?? null} onSettings={onSettings} />
+      <NotificationsSection />
       <SecretsSection usingPublicRpc={live.settings?.usingPublicRpc ?? true} />
     </div>
   );
@@ -70,6 +78,72 @@ function MainWalletSection({ current, onSettings }: { current: string | null; on
         />
         <button className="btn btn-primary" onClick={() => void save()} disabled={!input}>Speichern</button>
       </div>
+      {msg && <div className={`alert ${msg.kind === 'ok' ? 'alert-ok' : 'alert-bad'}`}>{msg.text}</div>}
+    </section>
+  );
+}
+
+const KINDS: { id: keyof NotificationSettings['toast']; label: string }[] = [
+  { id: 'buy', label: '🟢 Käufe' },
+  { id: 'sell', label: '🔴 Verkäufe' },
+  { id: 'halt', label: '⛔ Strategie gestoppt (Tagesverlust)' },
+  { id: 'error', label: '⚠️ Fehler' },
+];
+
+function NotificationsSection() {
+  const [s, setS] = useState<NotificationSettings | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
+  useEffect(() => {
+    void api.notificationSettings().then(setS);
+  }, []);
+  if (!s) return null;
+  const save = async (next: NotificationSettings) => {
+    setS(next);
+    try {
+      setS(await api.setNotificationSettings(next));
+      setMsg({ kind: 'ok', text: 'Gespeichert.' });
+    } catch (e) {
+      setMsg({ kind: 'bad', text: e instanceof ApiRequestError ? e.message : 'Speichern fehlgeschlagen.' });
+    }
+  };
+  const test = async () => {
+    const r = await api.testNotifications();
+    setMsg({ kind: 'ok', text: `Test: Windows-Toast ${r.toast ? 'gesendet' : 'nicht verfügbar'} · Telegram ${r.telegram}` });
+  };
+  return (
+    <section className="card card-glow">
+      <h2>🔔 Benachrichtigungen</h2>
+      <div className="notify-grid">
+        <div />
+        <div className="label">Windows-Toast</div>
+        <div className="label">Telegram</div>
+        {KINDS.map((k) => (
+          <div key={k.id} style={{ display: 'contents' }}>
+            <div>{k.label}</div>
+            <label className="switch"><input type="checkbox" checked={s.toast[k.id]} onChange={(e) => void save({ ...s, toast: { ...s.toast, [k.id]: e.target.checked } })} /><span /></label>
+            <label className="switch"><input type="checkbox" checked={s.telegram[k.id]} disabled={!s.telegram.enabled} onChange={(e) => void save({ ...s, telegram: { ...s.telegram, [k.id]: e.target.checked } })} /><span /></label>
+          </div>
+        ))}
+      </div>
+      <div className="row gap form-row" style={{ flexWrap: 'wrap' }}>
+        <label className="row gap">
+          <label className="switch"><input type="checkbox" checked={s.telegram.enabled} onChange={(e) => void save({ ...s, telegram: { ...s.telegram, enabled: e.target.checked } })} /><span /></label>
+          Telegram aktiv
+        </label>
+        <input
+          className="input mono"
+          style={{ maxWidth: 260, minWidth: 180 }}
+          placeholder="Chat-ID, z. B. 123456789"
+          value={s.telegram.chatId}
+          onChange={(e) => setS({ ...s, telegram: { ...s.telegram, chatId: e.target.value } })}
+          onBlur={() => void save(s)}
+        />
+        <button className="btn" onClick={() => void test()}>📨 Test senden</button>
+      </div>
+      <p className="small faint">
+        Telegram: Bot bei @BotFather anlegen, Token unten unter „API-Keys“ eintragen (verschlüsselt), dem Bot eine Nachricht schicken
+        und die Chat-ID (z. B. über @userinfobot) hier eintragen. Nachrichten enthalten keine Wallet-Adressen.
+      </p>
       {msg && <div className={`alert ${msg.kind === 'ok' ? 'alert-ok' : 'alert-bad'}`}>{msg.text}</div>}
     </section>
   );

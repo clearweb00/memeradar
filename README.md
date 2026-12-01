@@ -14,8 +14,8 @@ Solana-Memecoins. Architektur, Strategie-Recherche, Risiken und Meilensteine: si
 | M0 Plan + API-Check | ✅ |
 | M1 Gerüst, Hauptwallet read-only, Guthaben (USD/EUR) | ✅ |
 | Design: Memecoin-Style, Balance-Grafiken | ✅ |
-| M2 Datenfeed, Scanner, Filter, Score, Paper-Trading | ✅ (wartet auf Freigabe) |
-| M3 Charts, Live-Feed, Benachrichtigungen | offen |
+| M2 Datenfeed, Scanner, Filter, Score, Paper-Trading | ✅ |
+| M3 Charts, Live-Feed, Benachrichtigungen | ✅ (wartet auf Freigabe) |
 | M4 Bot-Wallet + Ausführung | offen |
 | M5 Analytics, Backtest, Turnier | offen |
 | M6 Installer, Feinschliff | offen |
@@ -49,7 +49,8 @@ geloggt und nur an den jeweiligen Dienst gesendet.
 | Solana-RPC (z. B. Helius) | Salden, später Transaktionen | https://dashboard.helius.dev (Free-Plan reicht zum Start) | empfohlen – ohne eigenen RPC wird der öffentliche, stark limitierte RPC genutzt |
 | Zweiter RPC (Failover) | Ausfallsicherheit | beliebiger Anbieter | empfohlen |
 | Jupiter API-Key | Preise, Token-Daten, später Swaps | https://developers.jup.ag/portal | empfohlen (ohne Key: 30 statt 60 Anfragen/Min) |
-| PumpPortal API-Key | Trade-Streams (ab M2) | https://pumpportal.fun | ab M2 |
+| PumpPortal API-Key | Token-Stream (Migrationen, Trades) | https://pumpportal.fun | empfohlen |
+| Telegram-Bot-Token | Push-Nachrichten | @BotFather in Telegram | optional |
 
 ## Bot (Paper-Modus)
 
@@ -71,6 +72,19 @@ Im Dashboard **🚀 Start** drücken. Der Bot handelt ausschließlich im **PAPER
 
 Drei Strategien laufen parallel als **Turnier** (Basis, Konservativ, Trend); „Curve (Experiment)“ ist aus. Alle
 Startwerte sind Hypothesen (siehe PLAN.md §3/§5).
+
+## Charts, Live-Feed & Benachrichtigungen
+
+- **Token-Detail** (Klick auf einen Token in Scanner, Positionen, Dashboard oder Live-Feed): Candlestick-Chart in SOL
+  mit Kauf-/Verkaufsmarkern und den Linien Einstieg/Stop/TP1, Sicherheitschecks, Score-Aufschlüsselung,
+  Top-Holder (ohne Pool) und alle Trades mit diesem Token.
+- Kerzen: Historie von GeckoTerminal (öffentliche API, stark limitiert – wird gecacht und gedrosselt) plus eigene
+  1-Minuten-Kerzen aus den Preisdaten, die der Bot ohnehin abruft.
+- **Live-Feed**: „Bought $TOKEN – 0,1 SOL“ / „Sold $TOKEN – +35 %“ mit Zeit, Grund, Strategie und Solscan-Link, dazu
+  System-Ereignisse (Start/Stopp, Tagesverlust-Stopp, Fehlerserien).
+- **Benachrichtigungen** (Einstellungen → 🔔): native Windows-Toasts (Klick öffnet den Token) und optional Telegram.
+  Telegram: Bot bei @BotFather anlegen, Token unter „API-Keys“ eintragen (verschlüsselt), Chat-ID eintragen,
+  „Test senden“.
 
 ## Sicherheit
 

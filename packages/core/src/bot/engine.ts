@@ -15,6 +15,8 @@ import { WSOL, type DexPair, type DexScreenerClient } from '../market/dexscreene
 import { NoRouteError, type JupiterDataClient, type TokenInfo } from '../market/jupiter.js';
 import type { RugCheckClient, RugReport } from '../market/rugcheck.js';
 import type { PumpPortalFeed } from '../feeds/pumpportal.js';
+import type { CandleStore } from '../market/candles.js';
+import type { EventLog, Notifier, NotifyKind } from '../notify/notifier.js';
 import { estimateCosts, tpCoversCosts } from './costModel.js';
 import { evaluateExit } from './exits.js';
 import { buildFeatures, type Features, type QuoteCheck } from './features.js';
@@ -67,6 +69,9 @@ export interface EngineDeps {
   now?: () => number;
   timings?: Partial<EngineTimings>;
   maxObserving?: number;
+  candles?: CandleStore;
+  events?: EventLog;
+  notifier?: Notifier;
 }
 
 const QUOTE_TTL_MS = 20_000;
@@ -132,6 +137,8 @@ export class BotEngine {
       this.startedAt = null;
     }
     this.d.logger.info('bot command', { cmd, state: this.state });
+    const label = { start: 'Bot gestartet (PAPER)', pause: 'Bot pausiert – beobachtet weiter, kauft nicht', stop: 'Bot gestoppt' }[cmd];
+    this.logEvent({ level: 'info', type: `bot.${cmd}`, message: label });
     const st = this.status();
     this.d.emit({ type: 'bot.status', data: st });
     return st;
@@ -262,6 +269,7 @@ export class BotEngine {
         if (p) {
           o.pair = p;
           o.dataAt = now;
+          this.trackPair(o.mint, p, now);
           if (o.firstSeenPrice === null && p.priceNative) o.firstSeenPrice = Number(p.priceNative);
         }
         for (const sid of [...o.open]) {
@@ -372,7 +380,13 @@ export class BotEngine {
       this.state === 'running',
     );
     if (!decision.ok) {
-      if (decision.halt) this.d.store.halt(s.id, decision.reason);
+      if (decision.halt && !wallet.halted) {
+        this.d.store.halt(s.id, decision.reason);
+        this.logEvent(
+          { level: 'warn', type: 'halt', message: `⛔ Strategie ${s.name} gestoppt: ${decision.reason}`, strategyId: s.id },
+          { kind: 'halt', title: `⛔ ${s.name} gestoppt (Paper)`, body: `${decision.reason}. Neue Käufe ruhen bis morgen.` },
+        );
+      }
       return this.decide(o, s, 'rejected', 'risk', `RiskGuard: ${decision.reason}`, f, all, score.total, score.parts);
     }
     const exitCostPct = (f.sellImpactPct ?? 0) + (o.quote?.feeBps ?? 0) / 100 + (s.costs.txCostSol / sizeSol) * 100;
@@ -395,11 +409,17 @@ export class BotEngine {
         fill: { feeSol: fill.feeSol, source: fill.source, solUsd: this.solUsd.value, usdPerEur: this.d.usdPerEur() },
       });
       this.d.store.recordFailure(s.id, false);
+      const sym = f.symbol ?? o.mint.slice(0, 4);
+      this.logEvent(
+        { level: 'info', type: 'buy', message: `🟢 Bought $${sym} – ${fill.solAmount.toFixed(4)} SOL (${s.name}) · ${reason}`, mint: o.mint, strategyId: s.id },
+        { kind: 'buy', title: `🟢 Gekauft: $${sym} (Paper)`, body: `${fill.solAmount.toFixed(4)} SOL · ${s.name}\n${reason}\nhttps://dexscreener.com/solana/${o.mint}`, mint: o.mint },
+      );
       this.decide(o, s, 'bought', 'bought', `Gekauft: ${sizeSol.toFixed(3)} SOL (${fill.source === 'jupiter-quote' ? 'Jupiter-Quote' : 'Pool-Modell'})`, f, all, score.total, score.parts);
       this.emitPosition(positionId);
       this.emitTrade(fillId);
     } catch (err) {
       this.d.store.recordFailure(s.id, err instanceof SimulatedFailure);
+      this.checkFailureStreak(s);
       const msg = err instanceof Error ? err.message : String(err);
       this.decide(o, s, 'rejected', 'execution', `Ausführung fehlgeschlagen: ${msg}`, f, all, score.total, score.parts);
     }
@@ -481,6 +501,7 @@ export class BotEngine {
       for (const p of open) {
         const pair = pairs.get(p.mint);
         const price = pair?.priceNative ? Number(pair.priceNative) : null;
+        if (pair) this.trackPair(p.mint, pair, now);
         this.d.store.updateMark(p.id, price, pair?.liquidity?.usd ?? null);
         const fresh = this.d.store.position(p.id)!;
         const cfg = this.byId.get(p.strategy_id);
@@ -550,12 +571,44 @@ export class BotEngine {
         tp1,
       });
       this.d.store.recordFailure(cfg.id, false);
+      const sym = p.symbol ?? p.mint.slice(0, 4);
+      const pnl = `${r.pnlPct >= 0 ? '+' : ''}${r.pnlPct.toFixed(1)} %`;
+      this.logEvent(
+        { level: 'info', type: 'sell', message: `🔴 Sold $${sym} – ${pnl} (${cfg.name}) · ${reason}`, mint: p.mint, strategyId: cfg.id },
+        { kind: 'sell', title: `${r.pnlPct >= 0 ? '💰' : '🔻'} Verkauft: $${sym} ${pnl} (Paper)`, body: `${fill.solAmount.toFixed(4)} SOL · ${cfg.name}\n${reason}`, mint: p.mint },
+      );
       this.emitTrade(r.fillId);
       this.emitPosition(p.id);
     } catch (err) {
       // Exits are retried on the next monitor tick.
       this.d.store.recordFailure(cfg.id, err instanceof SimulatedFailure);
+      this.checkFailureStreak(cfg);
       this.d.logger.warn('paper sell failed, will retry', { position: p.id, err });
+    }
+  }
+
+  // ------------------------------------------------------------------ events, candles, notifications
+  private trackPair(mint: string, pair: DexPair, now: number): void {
+    if (pair.priceNative) this.d.candles?.record(mint, now, Number(pair.priceNative));
+    this.d.store.setPairAddress(mint, pair.pairAddress);
+  }
+
+  private logEvent(
+    e: { level: 'info' | 'warn' | 'error'; type: string; message: string; mint?: string | null; strategyId?: string | null },
+    notify?: { kind: NotifyKind; title: string; body: string; mint?: string | null },
+  ): void {
+    const ev = this.d.events?.add(e);
+    if (ev) this.d.emit({ type: 'event', data: ev });
+    if (notify) this.d.notifier?.notify(notify);
+  }
+
+  private checkFailureStreak(s: StrategyConfig): void {
+    const failures = this.d.store.wallet(s.id).failures;
+    if (failures === this.d.risk.config.maxConsecutiveFailures) {
+      this.logEvent(
+        { level: 'error', type: 'failures', message: `⚠️ ${s.name}: ${failures} fehlgeschlagene Transaktionen in Folge – Käufe pausiert`, strategyId: s.id },
+        { kind: 'error', title: `⚠️ ${s.name}: Transaktionen schlagen fehl`, body: `${failures} Fehlschläge in Folge. Neue Käufe werden blockiert, bis ein Trade wieder gelingt.` },
+      );
     }
   }
 

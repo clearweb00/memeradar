@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net';
 import {
   API_PREFIX,
   BotCommandSchema,
+  ChartTfSchema,
   HistoryRangeSchema,
   SetMainWalletRequestSchema,
   WS_AUTH_PREFIX,
@@ -22,6 +23,11 @@ import {
   type ApiErrorCode,
   type BotStatus,
   type Candidate,
+  type ChartData,
+  type ChartTf,
+  type FeedEvent,
+  type NotificationSettings,
+  type TokenDetail,
   type Health,
   type Position,
   type TradeEvent,
@@ -49,6 +55,12 @@ export interface ApiHandlers {
   trades(limit: number): TradeEvent[];
   sellPosition(id: number): Promise<Position>;
   strategies(): unknown;
+  tokenDetail(mint: string): Promise<TokenDetail>;
+  tokenChart(mint: string, tf: ChartTf): Promise<ChartData>;
+  events(limit: number): FeedEvent[];
+  notificationSettings(): NotificationSettings;
+  setNotificationSettings(input: unknown): NotificationSettings;
+  testNotifications(): Promise<{ toast: boolean; telegram: string }>;
 }
 
 export class HttpError extends Error {
@@ -205,9 +217,24 @@ export class ApiServer {
           return this.json(res, 200, h.trades(limitParam(url, 500)));
         case `GET ${API_PREFIX}/bot/strategies`:
           return this.json(res, 200, h.strategies());
+        case `GET ${API_PREFIX}/events`:
+          return this.json(res, 200, h.events(limitParam(url, 500)));
+        case `GET ${API_PREFIX}/settings/notifications`:
+          return this.json(res, 200, h.notificationSettings());
+        case `PUT ${API_PREFIX}/settings/notifications`:
+          return this.json(res, 200, h.setNotificationSettings(await this.readJson(req)));
+        case `POST ${API_PREFIX}/notifications/test`:
+          return this.json(res, 200, await h.testNotifications());
         default: {
           const sell = /^POST \/api\/v1\/bot\/positions\/(\d{1,10})\/sell$/.exec(route);
           if (sell) return this.json(res, 200, await h.sellPosition(Number(sell[1])));
+          const token = /^GET \/api\/v1\/tokens\/([1-9A-HJ-NP-Za-km-z]{32,48})(\/chart)?$/.exec(route);
+          if (token) {
+            if (!token[2]) return this.json(res, 200, await h.tokenDetail(token[1]!));
+            const tf = ChartTfSchema.safeParse(url.searchParams.get('tf') ?? '1');
+            if (!tf.success) throw new HttpError(400, 'BAD_REQUEST', 'Ungültiger Zeitrahmen');
+            return this.json(res, 200, await h.tokenChart(token[1]!, tf.data));
+          }
           throw new HttpError(404, 'NOT_FOUND', 'Unbekannter Endpunkt');
         }
       }
@@ -276,6 +303,8 @@ function mapDomainError(err: unknown): HttpError | null {
       return new HttpError(404, 'NO_MAIN_WALLET', 'Keine Hauptwallet hinterlegt');
     case 'NOT_FOUND':
       return new HttpError(404, 'NOT_FOUND', (err as Error).message);
+    case 'BAD_REQUEST':
+      return new HttpError(400, 'BAD_REQUEST', (err as Error).message);
     default:
       if (err instanceof Error && err.name === 'AllEndpointsFailedError') {
         return new HttpError(502, 'UPSTREAM_ERROR', 'Kein RPC-Endpunkt erreichbar');

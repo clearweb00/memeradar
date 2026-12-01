@@ -165,6 +165,25 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_fills_ts ON fills(ts);
     `,
   },
+  {
+    version: 4,
+    name: 'candles_events',
+    sql: `
+      CREATE TABLE candles_1m (
+        mint TEXT NOT NULL,
+        t INTEGER NOT NULL,
+        o REAL NOT NULL,
+        h REAL NOT NULL,
+        l REAL NOT NULL,
+        c REAL NOT NULL,
+        n INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (mint, t)
+      );
+      ALTER TABLE seen_tokens ADD COLUMN pair_address TEXT;
+      ALTER TABLE events ADD COLUMN mint TEXT;
+      ALTER TABLE events ADD COLUMN strategy_id TEXT;
+    `,
+  },
 ];
 
 export class Db {

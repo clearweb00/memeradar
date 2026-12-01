@@ -49,6 +49,7 @@ async function runUnderElectron(parentPort: ParentPort): Promise<void> {
           secrets: init.data.secrets,
         });
         const { port } = await core.start();
+        core.notifier.setHostToast((n) => parentPort.postMessage({ type: 'notify', title: n.title, body: n.body, kind: n.kind, mint: n.mint ?? null }));
         parentPort.postMessage({ type: 'ready', port });
         return;
       }

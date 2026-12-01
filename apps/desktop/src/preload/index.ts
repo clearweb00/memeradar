@@ -12,6 +12,11 @@ const bridge = {
       ipcRenderer.invoke('secrets:set', name, value),
   },
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
+  onOpenToken: (cb: (mint: string) => void): (() => void) => {
+    const listener = (_e: unknown, mint: string) => cb(mint);
+    ipcRenderer.on('ui:open-token', listener);
+    return () => ipcRenderer.removeListener('ui:open-token', listener);
+  },
   onCoreStatus: (cb: (status: string) => void): (() => void) => {
     const listener = (_e: unknown, s: string) => cb(s);
     ipcRenderer.on('core:status', listener);

@@ -4,7 +4,9 @@
  * -> monitoring -> TP1 / trailing / stop-loss, plus the daily-loss halt.
  */
 import type { StreamEvent } from '@memeradar/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventLog, type Notifier } from '../src/notify/notifier.js';
+import { CandleStore } from '../src/market/candles.js';
 import { BotEngine } from '../src/bot/engine.js';
 import { PaperExecutor, seededRng } from '../src/bot/paperExecutor.js';
 import { PaperStore } from '../src/bot/paperStore.js';
@@ -120,7 +122,12 @@ function setup(strategyOverrides: Partial<StrategyConfig> = {}) {
   const jupiter = new JupiterDataClient({ baseUrl: 'https://api.jup.ag', getApiKey: () => 'k', fetchFn });
   const strategy: StrategyConfig = { ...DEFAULT_STRATEGIES[0]!, observe: { minSec: 0, maxSec: 900 }, ...strategyOverrides };
   const events: StreamEvent[] = [];
+  const notify = vi.fn();
+  const candles = new CandleStore(db);
   const engine = new BotEngine({
+    events: new EventLog(db),
+    notifier: { notify } as unknown as Notifier,
+    candles,
     store,
     risk,
     executor: new PaperExecutor({ risk, jupiter, latencyMs: 0, failRate: 0, rng: seededRng(1), sleep: async () => {} }),
@@ -136,7 +143,7 @@ function setup(strategyOverrides: Partial<StrategyConfig> = {}) {
   });
   engines.push(engine);
   engine.init();
-  return { engine, store, market, events, strategy };
+  return { engine, store, market, events, strategy, notify, candles };
 }
 
 async function enter(env: ReturnType<typeof setup>) {
@@ -239,6 +246,19 @@ describe('BotEngine (paper)', () => {
     env.engine.command('start');
     for (let i = 0; i < 50 && env.store.candidates(10).length === 0; i++) await new Promise((r) => setTimeout(r, 10));
     expect(env.store.candidates(10).length).toBeGreaterThan(0);
+  });
+
+  it('logs feed events, records candles and notifies on buy and sell', async () => {
+    const env = setup();
+    await enter(env);
+    env.market.priceSol[GOOD] = 0.00001 * 0.6;
+    await env.engine.monitorTick();
+    const feed = env.events.filter((e) => e.type === 'event').map((e) => (e.data as { type: string }).type);
+    expect(feed).toEqual(expect.arrayContaining(['bot.start', 'buy', 'sell']));
+    expect(env.notify.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual(['buy', 'sell']);
+    expect((env.notify.mock.calls[1]![0] as { title: string }).title).toContain('Verkauft');
+    expect(env.candles.oneMinute(GOOD, 0).length).toBeGreaterThan(0);
+    expect(env.store.tokenInfo(GOOD)?.pairAddress).toBe(`pair-${GOOD}`);
   });
 
   it('manual sell closes a position', async () => {

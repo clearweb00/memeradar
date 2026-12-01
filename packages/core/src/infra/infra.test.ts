@@ -27,7 +27,7 @@ describe('SecretsHolder', () => {
     s.onChange((c) => changes.push(c));
     s.replaceAll({ jupiterApiKey: ' jup_x ', bogus: 'y', rpcPrimaryUrl: '' });
     expect(s.get('jupiterApiKey')).toBe('jup_x');
-    expect(s.status()).toEqual({ rpcPrimaryUrl: false, rpcSecondaryUrl: false, jupiterApiKey: true, pumpPortalApiKey: false });
+    expect(s.status()).toEqual({ rpcPrimaryUrl: false, rpcSecondaryUrl: false, jupiterApiKey: true, pumpPortalApiKey: false, telegramBotToken: false });
     expect(JSON.stringify({ s })).not.toContain('jup_x');
     expect(changes).toEqual([['jupiterApiKey']]);
     s.replaceAll({ jupiterApiKey: 'jup_x' });

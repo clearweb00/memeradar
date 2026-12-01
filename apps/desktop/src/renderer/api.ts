@@ -11,6 +11,11 @@ import {
   type ApiError,
   type BotStatus,
   type Candidate,
+  type ChartData,
+  type ChartTf,
+  type FeedEvent,
+  type NotificationSettings,
+  type TokenDetail,
   type Health,
   type Position,
   type TradeEvent,
@@ -63,6 +68,12 @@ export const api = {
   positions: (limit = 200) => call<Position[]>('GET', `/bot/positions?limit=${limit}`),
   trades: (limit = 100) => call<TradeEvent[]>('GET', `/bot/trades?limit=${limit}`),
   sellPosition: (id: number) => call<Position>('POST', `/bot/positions/${id}/sell`, {}),
+  tokenDetail: (mint: string) => call<TokenDetail>('GET', `/tokens/${mint}`),
+  tokenChart: (mint: string, tf: ChartTf) => call<ChartData>('GET', `/tokens/${mint}/chart?tf=${tf}`),
+  events: (limit = 200) => call<FeedEvent[]>('GET', `/events?limit=${limit}`),
+  notificationSettings: () => call<NotificationSettings>('GET', '/settings/notifications'),
+  setNotificationSettings: (s: NotificationSettings) => call<NotificationSettings>('PUT', '/settings/notifications', s),
+  testNotifications: () => call<{ toast: boolean; telegram: string }>('POST', '/notifications/test', {}),
 };
 
 const upsert = <T extends { id: number }>(list: T[], item: T, cap: number): T[] => {
@@ -84,6 +95,7 @@ export interface LiveState {
   candidates: Candidate[];
   positions: Position[];
   trades: TradeEvent[];
+  events: FeedEvent[];
 }
 
 /** Subscribes to the core's event stream with automatic reconnect. */
@@ -97,6 +109,7 @@ export function useLiveState(): [LiveState, (patch: Partial<LiveState>) => void]
     candidates: [],
     positions: [],
     trades: [],
+    events: [],
   });
   const patch = (p: Partial<LiveState>) => setState((s) => ({ ...s, ...p }));
   const stopped = useRef(false);
@@ -109,15 +122,16 @@ export function useLiveState(): [LiveState, (patch: Partial<LiveState>) => void]
 
     const loadInitial = async () => {
       try {
-        const [settings, health, bot, candidates, positions, trades] = await Promise.all([
+        const [settings, health, bot, candidates, positions, trades, events] = await Promise.all([
           api.settings(),
           api.health(),
           api.botStatus(),
           api.candidates(),
           api.positions(),
           api.trades(),
+          api.events(),
         ]);
-        patch({ settings, health, bot, candidates, positions, trades });
+        patch({ settings, health, bot, candidates, positions, trades, events });
         if (settings.mainWalletAddress) patch({ mainWallet: await api.mainWallet().catch(() => null) });
       } catch {
         /* core not reachable yet; stream reconnect retries */
@@ -152,6 +166,9 @@ export function useLiveState(): [LiveState, (patch: Partial<LiveState>) => void]
         } else if (ev.type === 'trade') {
           const t = ev.data;
           setState((s) => ({ ...s, trades: upsert(s.trades, t, 300) }));
+        } else if (ev.type === 'event') {
+          const e = ev.data;
+          setState((s) => ({ ...s, events: upsert(s.events, e, 500) }));
         }
       };
       ws.onclose = () => {

@@ -32,6 +32,8 @@ export function validateSecret(name: SecretName, value: string): string {
       throw new SecretValidationError('Keine gültige URL.');
     }
     if (url.protocol !== 'https:') throw new SecretValidationError('RPC-URL muss mit https:// beginnen.');
+  } else if (name === 'telegramBotToken') {
+    if (!/^\d{5,15}:[A-Za-z0-9_-]{30,}$/.test(v)) throw new SecretValidationError('Ungültiges Telegram-Bot-Token (Format 123456:ABC…).');
   } else if (v.length < 8) {
     throw new SecretValidationError('API-Key zu kurz.');
   }

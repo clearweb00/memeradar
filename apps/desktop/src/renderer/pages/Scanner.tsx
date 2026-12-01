@@ -48,7 +48,7 @@ const FEATURE_LABELS: Record<string, string> = {
   mcapUsd: 'Market Cap ($)',
 };
 
-export function ScannerPage({ live, onStart }: { live: LiveState; onStart: () => void }) {
+export function ScannerPage({ live, onStart, openToken }: { live: LiveState; onStart: () => void; openToken: (mint: string) => void }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [strategy, setStrategy] = useState<string>('all');
   const [open, setOpen] = useState<number | null>(null);
@@ -118,7 +118,7 @@ export function ScannerPage({ live, onStart }: { live: LiveState; onStart: () =>
             </thead>
             <tbody>
               {rows.map((c) => (
-                <CandidateRow key={c.id} c={c} strategyName={nameOf(c.strategyId)} open={open === c.id} toggle={() => setOpen(open === c.id ? null : c.id)} />
+                <CandidateRow key={c.id} c={c} strategyName={nameOf(c.strategyId)} open={open === c.id} toggle={() => setOpen(open === c.id ? null : c.id)} openToken={openToken} />
               ))}
             </tbody>
           </table>
@@ -163,7 +163,7 @@ function ScoreBar({ score, threshold }: { score: number | null; threshold?: numb
   );
 }
 
-function CandidateRow({ c, strategyName, open, toggle }: { c: Candidate; strategyName: string; open: boolean; toggle: () => void }) {
+function CandidateRow({ c, strategyName, open, toggle, openToken }: { c: Candidate; strategyName: string; open: boolean; toggle: () => void; openToken: (mint: string) => void }) {
   const st = STATUS[c.status];
   const sym = c.symbol ?? c.mint.slice(0, 4);
   return (
@@ -230,6 +230,7 @@ function CandidateRow({ c, strategyName, open, toggle }: { c: Candidate; strateg
                       </div>
                     ))}
                 </dl>
+                <button className="btn btn-primary btn-sm" onClick={() => openToken(c.mint)}>🕯️ Chart &amp; Details</button>{' '}
                 <button className="link small" onClick={() => void window.memeradar.openExternal(`https://dexscreener.com/solana/${c.mint}`)}>DexScreener ↗</button>{' · '}
                 <button className="link small" onClick={() => void window.memeradar.openExternal(`https://rugcheck.xyz/tokens/${c.mint}`)}>RugCheck ↗</button>{' · '}
                 <button className="link small" onClick={() => void window.memeradar.openExternal(`https://solscan.io/token/${c.mint}`)}>Solscan ↗</button>

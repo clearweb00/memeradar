@@ -12,6 +12,7 @@ import {
   Menu,
   nativeImage,
   net,
+  Notification,
   protocol,
   session,
   shell,
@@ -75,6 +76,15 @@ async function bootstrap(): Promise<void> {
       coreStatus = s;
       updateTray();
       mainWindow?.webContents.send('core:status', s);
+    },
+    onNotify: (n) => {
+      if (!Notification.isSupported()) return;
+      const toast = new Notification({ title: n.title, body: n.body.replace(/https?:\/\/\S+/g, '').trim(), icon: ICON, silent: n.kind === 'buy' });
+      toast.on('click', () => {
+        showWindow();
+        if (n.mint) mainWindow?.webContents.send('ui:open-token', n.mint);
+      });
+      toast.show();
     },
   });
   core.start();

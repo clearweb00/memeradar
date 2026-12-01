@@ -92,6 +92,7 @@ export const SecretNameSchema = z.enum([
   'rpcSecondaryUrl',
   'jupiterApiKey',
   'pumpPortalApiKey',
+  'telegramBotToken',
 ]);
 export type SecretName = z.infer<typeof SecretNameSchema>;
 
@@ -255,6 +256,95 @@ export type TradeEvent = z.infer<typeof TradeEventSchema>;
 
 export const BotCommandSchema = z.object({ command: z.enum(['start', 'pause', 'stop']) });
 
+// ---------------------------------------------------------------- M3: charts, detail, feed, notifications
+
+export const ChartTfSchema = z.enum(['1', '5', '15']);
+export type ChartTf = z.infer<typeof ChartTfSchema>;
+
+export const CandleSchema = z.object({
+  /** Bucket start, unix seconds. */
+  t: z.number().int(),
+  o: z.number(),
+  h: z.number(),
+  l: z.number(),
+  c: z.number(),
+  v: z.number().nullable(),
+});
+export type Candle = z.infer<typeof CandleSchema>;
+
+export const ChartMarkerSchema = z.object({
+  t: z.number().int(),
+  side: z.enum(['buy', 'sell']),
+  priceSol: z.number(),
+  label: z.string(),
+  strategyId: z.string(),
+});
+
+export const ChartDataSchema = z.object({
+  mint: z.string(),
+  symbol: z.string().nullable(),
+  pairAddress: z.string().nullable(),
+  tf: ChartTfSchema,
+  candles: z.array(CandleSchema),
+  /** Where the candles came from (history provider + own snapshots). */
+  sources: z.array(z.string()),
+  markers: z.array(ChartMarkerSchema),
+  levels: z
+    .object({ entryPriceSol: z.number(), stopPriceSol: z.number(), tp1PriceSol: z.number().nullable(), strategyId: z.string() })
+    .nullable(),
+  note: z.string().nullable(),
+});
+export type ChartData = z.infer<typeof ChartDataSchema>;
+
+export const HolderSchema = z.object({ address: z.string(), owner: z.string().nullable(), pct: z.number(), insider: z.boolean() });
+
+export const TokenDetailSchema = z.object({
+  mint: z.string(),
+  symbol: z.string().nullable(),
+  name: z.string().nullable(),
+  pairAddress: z.string().nullable(),
+  dexId: z.string().nullable(),
+  priceSol: z.number().nullable(),
+  priceUsd: z.number().nullable(),
+  liquidityUsd: z.number().nullable(),
+  mcapUsd: z.number().nullable(),
+  candidates: z.array(CandidateSchema),
+  positions: z.array(PositionSchema),
+  trades: z.array(TradeEventSchema),
+  holders: z.array(HolderSchema).nullable(),
+  holdersNote: z.string().nullable(),
+});
+export type TokenDetail = z.infer<typeof TokenDetailSchema>;
+
+export const FeedEventSchema = z.object({
+  id: z.number().int(),
+  ts: z.string(),
+  level: z.enum(['info', 'warn', 'error']),
+  type: z.string(),
+  message: z.string(),
+  mint: z.string().nullable(),
+  strategyId: z.string().nullable(),
+});
+export type FeedEvent = z.infer<typeof FeedEventSchema>;
+
+export const NotificationSettingsSchema = z.object({
+  toast: z.object({ buy: z.boolean(), sell: z.boolean(), halt: z.boolean(), error: z.boolean() }),
+  telegram: z.object({
+    enabled: z.boolean(),
+    chatId: z.string().max(64),
+    buy: z.boolean(),
+    sell: z.boolean(),
+    halt: z.boolean(),
+    error: z.boolean(),
+  }),
+});
+export type NotificationSettings = z.infer<typeof NotificationSettingsSchema>;
+
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  toast: { buy: true, sell: true, halt: true, error: true },
+  telegram: { enabled: false, chatId: '', buy: true, sell: true, halt: true, error: true },
+};
+
 export const StreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), data: HealthSchema }),
   z.object({ type: z.literal('wallet.main'), data: WalletOverviewSchema }),
@@ -263,5 +353,6 @@ export const StreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('candidate'), data: CandidateSchema }),
   z.object({ type: z.literal('position'), data: PositionSchema }),
   z.object({ type: z.literal('trade'), data: TradeEventSchema }),
+  z.object({ type: z.literal('event'), data: FeedEventSchema }),
 ]);
 export type StreamEvent = z.infer<typeof StreamEventSchema>;

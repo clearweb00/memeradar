@@ -25,6 +25,7 @@ export class CoreProcess {
       allowedOrigins: string[];
       getSecrets: () => Record<string, string>;
       onStatus: (status: 'starting' | 'ready' | 'crashed' | 'failed') => void;
+      onNotify: (n: { title: string; body: string; kind: string; mint: string | null }) => void;
     },
   ) {}
 
@@ -55,7 +56,16 @@ export class CoreProcess {
     this.child = child;
     child.stdout?.on('data', (d: Buffer) => process.stdout.write(d));
     child.stderr?.on('data', (d: Buffer) => process.stderr.write(d));
-    child.on('message', (msg: { type?: string; port?: number; message?: string }) => {
+    child.on('message', (msg: { type?: string; port?: number; message?: string; title?: unknown; body?: unknown; kind?: unknown; mint?: unknown }) => {
+      if (msg?.type === 'notify' && typeof msg.title === 'string' && typeof msg.body === 'string') {
+        this.opts.onNotify({
+          title: msg.title.slice(0, 120),
+          body: msg.body.slice(0, 400),
+          kind: typeof msg.kind === 'string' ? msg.kind : 'info',
+          mint: typeof msg.mint === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(msg.mint) ? msg.mint : null,
+        });
+        return;
+      }
       if (msg?.type === 'ready' && typeof msg.port === 'number') {
         this.port = msg.port;
         this.opts.onStatus('ready');

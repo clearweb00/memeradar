@@ -24,6 +24,9 @@ import { sleep } from './infra/backoff.js';
 import { PumpPortalFeed } from './feeds/pumpportal.js';
 import { DexScreenerClient } from './market/dexscreener.js';
 import { RugCheckClient } from './market/rugcheck.js';
+import { CandleStore, GeckoTerminalClient } from './market/candles.js';
+import { EventLog, Notifier } from './notify/notifier.js';
+import { TokenService } from './bot/tokenService.js';
 import { WalletReader } from './wallet/walletReader.js';
 
 export const CORE_VERSION = '0.1.0';
@@ -51,6 +54,7 @@ export interface Core {
   readonly mainWallet: MainWalletService;
   readonly rpc: RpcPool;
   readonly engine: BotEngine;
+  readonly notifier: Notifier;
   start(): Promise<{ port: number }>;
   stop(): Promise<void>;
 }
@@ -131,13 +135,21 @@ export function createCore(opts: CoreOptions): Core {
         onNewToken: (e) => engineRef?.discover({ mint: e.mint, source: 'new', symbol: e.symbol, name: e.name, creator: e.creator, launchpad: 'pump.fun', createdAt: new Date().toISOString() }),
         onMigration: (e) => engineRef?.discover({ mint: e.mint, source: 'migration', launchpad: 'pump.fun', graduatedAt: new Date().toISOString() }),
       });
+  const candles = new CandleStore(db);
+  const events = new EventLog(db);
+  const notifier = new Notifier({ settings: settingsRepo, secrets, logger: logger.child({ mod: 'notify' }), ...fetchOpt });
+  const dex = new DexScreenerClient(fetchOpt);
+  const rug = new RugCheckClient(fetchOpt);
   const engine = new BotEngine({
+    candles,
+    events,
+    notifier,
     store,
     risk,
     executor,
     jupiter,
-    dex: new DexScreenerClient(fetchOpt),
-    rug: new RugCheckClient(fetchOpt),
+    dex,
+    rug,
     feed,
     strategies,
     logger: logger.child({ mod: 'bot' }),
@@ -146,6 +158,7 @@ export function createCore(opts: CoreOptions): Core {
     ...(opts.timings ? { timings: opts.timings } : {}),
   });
   engineRef = engine;
+  const tokens = new TokenService({ store, candles, gecko: new GeckoTerminalClient(fetchOpt), dex, rug, strategies });
 
   const settings = (): Settings => ({
     mainWalletAddress: mainWallet.address,
@@ -188,6 +201,12 @@ export function createCore(opts: CoreOptions): Core {
       trades: (limit) => store.trades(limit),
       sellPosition: (id) => engine.manualSell(id),
       strategies: () => strategies,
+      tokenDetail: (mint) => tokens.detail(mint),
+      tokenChart: (mint, tf) => tokens.chart(mint, tf),
+      events: (limit) => events.recent(limit),
+      notificationSettings: () => notifier.settings,
+      setNotificationSettings: (input) => notifier.setSettings(input),
+      testNotifications: () => notifier.test(),
     },
   });
 
@@ -211,10 +230,12 @@ export function createCore(opts: CoreOptions): Core {
     mainWallet,
     rpc,
     engine,
+    notifier,
     async start() {
       const port = await api.listen();
       mainWallet.start();
       engine.init();
+      candles.prune(Date.now());
       logger.info('core started', { port, rpc: rpc.labels, usingPublicRpc: rpcSetup.usingPublic });
       return { port };
     },
