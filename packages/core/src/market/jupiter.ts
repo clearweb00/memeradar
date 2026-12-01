@@ -242,7 +242,9 @@ export class JupiterDataClient {
   async quote(inputMint: string, outputMint: string, amount: bigint, slippageBps: number, priority = Priority.Quote): Promise<Quote> {
     const url =
       `${this.opts.baseUrl}/swap/v2/order?inputMint=${inputMint}&outputMint=${outputMint}` +
-      `&amount=${amount.toString()}&slippageBps=${slippageBps}`;
+      `&amount=${amount.toString()}&slippageBps=${slippageBps}` +
+      // Same router set as LIVE execution (Metis only), so paper fills match what LIVE could get.
+      `&excludeRouters=jupiterz,dflow,okx`;
     let res: z.infer<typeof QuoteSchema>;
     try {
       res = await request({

@@ -10,6 +10,7 @@ import {
   WS_PROTOCOL,
   type ApiError,
   type BotStatus,
+  type BotWalletStatus,
   type Candidate,
   type ChartData,
   type ChartTf,
@@ -74,6 +75,19 @@ export const api = {
   notificationSettings: () => call<NotificationSettings>('GET', '/settings/notifications'),
   setNotificationSettings: (s: NotificationSettings) => call<NotificationSettings>('PUT', '/settings/notifications', s),
   testNotifications: () => call<{ toast: boolean; telegram: string }>('POST', '/notifications/test', {}),
+  botWallet: () => call<BotWalletStatus>('GET', '/wallet/bot'),
+  botWalletCreate: (password: string) => call<{ address: string; backupSecret: string }>('POST', '/wallet/bot/create', { password }),
+  botWalletImport: (secret: string, password: string) => call<{ address: string }>('POST', '/wallet/bot/import', { secret, password }),
+  botWalletUnlock: (password: string) => call<BotWalletStatus>('POST', '/wallet/bot/unlock', { password }),
+  botWalletLock: () => call<BotWalletStatus>('POST', '/wallet/bot/lock', {}),
+  botWalletExport: (password: string) => call<{ backupSecret: string }>('POST', '/wallet/bot/export', { password }),
+  whitelistSet: (address: string, password: string) => call<BotWalletStatus>('PUT', '/wallet/bot/whitelist', { address, password }),
+  whitelistCancel: () => call<BotWalletStatus>('POST', '/wallet/bot/whitelist/cancel', {}),
+  withdraw: (amountSol: number | 'max', password: string) =>
+    call<{ signature: string; amountSol: number; to: string }>('POST', '/wallet/bot/withdraw', { amountSol, password }),
+  testSwap: (password: string) => call<{ buySignature: string; sellSignature: string; costSol: number }>('POST', '/wallet/bot/test-swap', { password }),
+  setMode: (mode: 'PAPER' | 'LIVE', password?: string, acknowledge?: boolean) => call<BotStatus>('POST', '/bot/mode', { mode, password, acknowledge }),
+  emergency: (sellAll: boolean) => call<BotStatus>('POST', '/bot/emergency', { sellAll }),
 };
 
 const upsert = <T extends { id: number }>(list: T[], item: T, cap: number): T[] => {

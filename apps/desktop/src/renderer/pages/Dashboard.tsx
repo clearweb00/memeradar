@@ -3,7 +3,8 @@ import type { WalletOverview } from '@memeradar/shared';
 import { api, type LiveState } from '../api';
 import { ValueChart } from '../components/ValueChart';
 import { AllocationBar, Delta, Movers, TokenAvatar, tokenLabel } from '../components/Widgets';
-import type { BotStatus, TradeEvent } from '@memeradar/shared';
+import type { BotStatus, BotWalletStatus, TradeEvent } from '@memeradar/shared';
+import { useEffect } from 'react';
 import { fmtAmount, fmtClock, fmtEur, fmtEurShort, fmtPrice, fmtSignedEur, fmtSignedSol, fmtSol, fmtTime, fmtUsd, shortAddr } from '../format';
 
 export function Dashboard({ live, goToSettings, openToken }: { live: LiveState; goToSettings: () => void; openToken: (mint: string) => void }) {
@@ -11,6 +12,16 @@ export function Dashboard({ live, goToSettings, openToken }: { live: LiveState; 
   const hasWallet = Boolean(live.settings?.mainWalletAddress);
 
   const bot = live.bot;
+  const [wallet, setWallet] = useState<BotWalletStatus | null>(null);
+  useEffect(() => {
+    const load = () => void api.botWallet().then(setWallet).catch(() => {});
+    load();
+    const t = setInterval(load, 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const walletTile = !wallet?.exists
+    ? { value: '–', sub: 'noch nicht eingerichtet' }
+    : { value: wallet.solBalance === null ? '–' : fmtSol(wallet.solBalance), sub: wallet.unlocked ? `entsperrt · ${wallet.mode}` : '🔒 gesperrt' };
   const enabled = bot?.strategies.filter((x) => x.enabled) ?? [];
   const pnlToday = enabled.reduce((a, x) => a + x.todaySol, 0);
   const pnlTotal = enabled.reduce((a, x) => a + x.equitySol - x.startSol, 0);
@@ -64,7 +75,7 @@ export function Dashboard({ live, goToSettings, openToken }: { live: LiveState; 
         <div className="tiles">
           <Tile icon="◎" label="SOL-Bestand" value={w ? `${fmtAmount(w.sol.ui)} SOL` : '…'} sub={w ? <>1 SOL = {fmtPrice(w.prices.solUsd)} <Delta pct={w.sol.change24hPct} /></> : ''} />
           <Tile icon="🪙" label="Tokens" value={w ? String(w.tokens.length) : '…'} sub={w ? `${w.tokens.filter((t) => t.usdValue !== null).length} mit Preis` : ''} />
-          <Tile icon="🤖" label="Bot-Wallet" value="–" sub="Einrichtung ab M4" />
+          <Tile icon="🤖" label="Bot-Wallet" value={walletTile.value} sub={walletTile.sub} />
           <Tile
             icon="📊"
             label="Paper-PnL heute / gesamt"
@@ -102,7 +113,19 @@ export function Dashboard({ live, goToSettings, openToken }: { live: LiveState; 
 
 function BotControls({ bot }: { bot: BotStatus | null }) {
   const [busy, setBusy] = useState(false);
+  const [emergency, setEmergency] = useState(false);
+  const [sellAll, setSellAll] = useState(false);
   const state = bot?.state ?? 'stopped';
+  const fireEmergency = async () => {
+    setBusy(true);
+    try {
+      await api.emergency(sellAll);
+    } finally {
+      setBusy(false);
+      setEmergency(false);
+      setSellAll(false);
+    }
+  };
   const send = async (c: 'start' | 'pause' | 'stop') => {
     setBusy(true);
     try {
@@ -125,8 +148,24 @@ function BotControls({ bot }: { bot: BotStatus | null }) {
         <button className="btn btn-primary" disabled={busy || !bot || state === 'running'} onClick={() => void send('start')}>🚀 Start</button>
         <button className="btn" disabled={busy || state !== 'running'} onClick={() => void send('pause')}>⏸ Pause</button>
         <button className="btn" disabled={busy || state === 'stopped'} onClick={() => void send('stop')}>⏹ Stopp</button>
-        <button className="btn btn-danger" disabled title="Kommt mit M4 (LIVE): stoppt sofort und verkauft optional alles">🛑 Not-Aus</button>
+        <button className="btn btn-danger" disabled={!bot} onClick={() => setEmergency(true)}>🛑 Not-Aus</button>
       </div>
+      {emergency && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setEmergency(false)}>
+          <div className="modal" style={{ maxWidth: 560 }} role="dialog" aria-modal="true" aria-label="Not-Aus" onClick={(e) => e.stopPropagation()}>
+            <h1 style={{ fontSize: 22 }}>🛑 Not-Aus</h1>
+            <p>Stoppt den Bot sofort, schaltet auf PAPER und widerruft alle noch nicht ausgeführten Freigaben.</p>
+            <label className="row gap">
+              <input type="checkbox" checked={sellAll} onChange={(e) => setSellAll(e.target.checked)} />
+              Zusätzlich <strong>alle offenen Positionen verkaufen</strong> (Paper und LIVE, mit erhöhter Slippage-Toleranz)
+            </label>
+            <div className="row gap" style={{ marginTop: 14 }}>
+              <button className="btn btn-danger" disabled={busy} onClick={() => void fireEmergency()}>{busy ? 'Läuft …' : '🛑 Jetzt auslösen'}</button>
+              <button className="btn" onClick={() => setEmergency(false)}>Abbrechen</button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

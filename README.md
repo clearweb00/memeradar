@@ -15,8 +15,8 @@ Solana-Memecoins. Architektur, Strategie-Recherche, Risiken und Meilensteine: si
 | M1 Gerüst, Hauptwallet read-only, Guthaben (USD/EUR) | ✅ |
 | Design: Memecoin-Style, Balance-Grafiken | ✅ |
 | M2 Datenfeed, Scanner, Filter, Score, Paper-Trading | ✅ |
-| M3 Charts, Live-Feed, Benachrichtigungen | ✅ (wartet auf Freigabe) |
-| M4 Bot-Wallet + Ausführung | offen |
+| M3 Charts, Live-Feed, Benachrichtigungen | ✅ |
+| M4 Bot-Wallet + Ausführung | ✅ (wartet auf Freigabe; LIVE durch Gate gesperrt) |
 | M5 Analytics, Backtest, Turnier | offen |
 | M6 Installer, Feinschliff | offen |
 
@@ -85,6 +85,24 @@ Startwerte sind Hypothesen (siehe PLAN.md §3/§5).
 - **Benachrichtigungen** (Einstellungen → 🔔): native Windows-Toasts (Klick öffnet den Token) und optional Telegram.
   Telegram: Bot bei @BotFather anlegen, Token unter „API-Keys“ eintragen (verschlüsselt), Chat-ID eintragen,
   „Test senden“.
+
+## Bot-Wallet & LIVE-Handel (🤖 Bot-Wallet)
+
+- **Separate Bot-Wallet** in der App erstellen (empfohlen; Backup-Key wird einmalig angezeigt) oder den Private Key einer
+  eigens angelegten Wallet importieren. Der Key der Hauptwallet wird erkannt und abgelehnt.
+- **Verschlüsselung:** Passwort (scrypt + AES-256-GCM) **plus** Windows-DPAPI. Im Speicher liegt der Key nur als nicht
+  exportierbarer Schlüssel; nach jedem Neustart ist die Wallet gesperrt.
+- **Jede Transaktion** von Jupiter wird vor dem Signieren vom **TxInspector** geprüft (nur bekannte Programme, keine
+  Transfers an Fremde, keine Token-Freigaben, Gebührenlimit) und gegen den aktuellen Chain-Zustand **simuliert**
+  (maximaler SOL-Abfluss, Mindestmenge Token). Abgelehnte Transaktionen werden nie signiert.
+- **Auszahlungen** nur an die hinterlegte Hauptwallet (Whitelist), mit Passwort und Bestätigung; Änderungen der
+  Whitelist werden erst nach 24 Stunden aktiv.
+- **🧪 Ausführungstest:** tauscht 0,01 SOL in USDC und zurück – prüft den kompletten LIVE-Pfad mit Minimalbetrag.
+- **LIVE-Modus** ist gesperrt, bis eine Strategie das Gate besteht (≥ 100 Paper-Trades, positive Expectancy nach
+  Kosten, begrenzter Drawdown). Danach gelten **Mini-Limits**: 0,02 SOL pro Trade, max. 0,5 SOL gleichzeitig im Markt.
+  LIVE muss nach jedem Neustart erneut mit Passwort und Bestätigung eingeschaltet werden.
+- **🛑 Not-Aus** (Dashboard): stoppt sofort, schaltet auf PAPER, widerruft alle Freigaben, optional werden alle
+  Positionen verkauft.
 
 ## Sicherheit
 

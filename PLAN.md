@@ -1,6 +1,6 @@
 # MemeRadar – PLAN.md (Meilenstein M0)
 
-Stand: 01.12.2026 · Status: **M0–M2 freigegeben · M3 fertig, wartet auf Freigabe**
+Stand: 01.12.2026 · Status: **M0–M3 freigegeben · M4 fertig, wartet auf Freigabe**
 
 > **Wichtig vorab:** Diese App automatisiert hochriskanten Handel. Die
 > Recherche unten zeigt: Die große Mehrheit der Memecoin-Käufer verliert Geld,
@@ -677,6 +677,51 @@ Exit-Orders haben im Rate-Limiter immer Vorrang.
   - Fällt die Historie aus, zeigt der Chart die eigenen Kerzen.
 - Native Toasts habe ich unter Linux/Xvfb ausgelöst. Die Darstellung im Windows-Aktionscenter prüft der Nutzer
   (AppUserModelID ist gesetzt).
+
+### 7.3 Umsetzungsstand M4 (01.12.2026)
+
+**Umgesetzt:**
+
+- **KeyVault:**
+  - Verschlüsselung: scrypt + AES-256-GCM, die Adresse dient als AAD. Darüber legt der Electron-Hauptprozess die
+    DPAPI-Schicht (`vault.bin`, ohne Klartext-Fallback).
+  - Im Speicher liegt nur ein nicht extrahierbarer Signer.
+  - Schutz: Fehlversuch-Sperre, Import der Hauptwallet wird abgelehnt, Backup-Export nur mit Passwort.
+- **TxInspector:**
+  - Statische Prüfungen: Fee-Payer und einziger Signer, Allowlist für Programme und Instruktionen, Auflösung der
+    Lookup-Tabellen, Priority-Fee-Limit.
+  - Simulation mit Prüfung der Saldo-Änderungen.
+  - **Gegen eine echte Jupiter-Transaktion validiert:** Mainnet-Simulation ohne Signatur, akzeptiert; die
+    Gegenproben werden abgelehnt.
+- **Live-Executor:**
+  - Ablauf: Jupiter `/order` (nur Metis-Router) → Inspector → lokale Signatur → `/execute`.
+  - Die Signatur wird vor dem Senden gespeichert. Verlorene Antworten werden on-chain aufgelöst, ohne die Order
+    zu wiederholen; eine ungeklärte Order sperrt den Token.
+  - Abgleich nach einem Neustart.
+- **Bot-Wallet-Funktionen:**
+  - Whitelist mit 24 h Verzögerung bei Änderungen.
+  - Auszahlung nur an die Whitelist-Adresse.
+  - Manueller Ausführungstest mit 0,01 SOL.
+- **LIVE-Gate und Engine:**
+  - LIVE-Gate mit Mini-LIVE-Limits im RiskGuard.
+  - In der Engine sind Paper- und LIVE-Buchführung getrennt. Ist der Tresor gesperrt, warnt die Engine, statt
+    einen Verkauf zu versuchen.
+  - Not-Aus: Widerruf aller Freigaben über einen Epochen-Zähler, optional Komplettverkauf.
+- **Tests:** 173 Vitest-Tests, darunter bösartige Transaktionen, verlorene `/execute`-Antwort, abgelaufener
+  Blockhash, Klartext-Suche in Logs und Dateien. Dazu ein E2E-Test: Wallet in der echten App anlegen
+  (DPAPI-Weg).
+
+**Bewusste Einschränkungen:**
+
+- LIVE nur über Jupiter Metis. JupiterZ (RFQ, zweiter Signer), DFlow und OKX sind ausgeschlossen, damit der
+  Inspector jede Transaktion vollständig versteht. Paper-Quotes nutzen dieselbe Router-Auswahl, damit Paper und LIVE
+  vergleichbar sind.
+- Kein LIVE-Pfad über PumpPortal: Bonding-Curve-Tokens sind laut Plan nur Paper.
+- Token-Konten werden nach einem Komplettverkauf noch nicht geschlossen; die Rent von ca. 0,002 SOL pro Token
+  bleibt gebunden. Das folgt in M5/M6.
+- Ein echter Mainnet-Swap mit Signatur wurde in der Entwicklungsumgebung **nicht** ausgeführt, weil es dort keine
+  Wallet mit Guthaben gibt und kein Geld bewegt werden soll. Der erste echte Test ist der „Ausführungstest“ mit
+  0,01 SOL, nur nach ausdrücklicher Zustimmung des Nutzers.
 
 ## 8. Risiken und Gegenmaßnahmen
 

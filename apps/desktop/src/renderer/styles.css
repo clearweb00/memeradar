@@ -356,3 +356,10 @@ nav { display: flex; flex-direction: column; gap: 4px; }
 .switch input:checked + span::after { transform: translateX(18px); background: var(--sol-green); }
 .switch input:disabled + span { opacity: .4; cursor: not-allowed; }
 .switch input:focus-visible + span { outline: 2px solid rgba(153, 69, 255, .7); }
+
+/* ---------- M4: bot wallet ---------- */
+.card-live { border-color: var(--live); box-shadow: 0 0 0 1px rgba(255, 77, 109, .35), 0 0 30px rgba(255, 77, 109, .12); }
+.secret-box { background: var(--bg); border: 1px dashed var(--warn); border-radius: 12px; padding: 12px; margin: 10px 0; word-break: break-all; font-size: 13px; user-select: all; }
+
+.grid-2 .input, .grid-2 .row .input { min-width: 0; }
+.content { overflow-x: hidden; }

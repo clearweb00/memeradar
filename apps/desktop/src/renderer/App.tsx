@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { TokenDetailModal } from './components/TokenDetail';
 import { FeedPage } from './pages/Feed';
+import { BotWalletPage } from './pages/BotWallet';
 import { useLiveState } from './api';
 import { Ticker } from './components/Widgets';
 import { api } from './api';
@@ -10,13 +11,14 @@ import { PositionsPage } from './pages/Positions';
 import { ScannerPage } from './pages/Scanner';
 import { SettingsPage } from './pages/Settings';
 
-export type Page = 'dashboard' | 'scanner' | 'positions' | 'feed' | 'history' | 'settings';
+export type Page = 'dashboard' | 'scanner' | 'positions' | 'feed' | 'wallet' | 'history' | 'settings';
 
 const NAV: { id: Page; icon: string; label: string; milestone?: string }[] = [
   { id: 'dashboard', icon: '📊', label: 'Dashboard' },
   { id: 'scanner', icon: '🔭', label: 'Scanner' },
   { id: 'positions', icon: '🎯', label: 'Positionen' },
   { id: 'feed', icon: '⚡', label: 'Live-Feed' },
+  { id: 'wallet', icon: '🤖', label: 'Bot-Wallet' },
   { id: 'history', icon: '📜', label: 'Verlauf', milestone: 'M5' },
   { id: 'settings', icon: '⚙️', label: 'Einstellungen' },
 ];
@@ -81,6 +83,7 @@ export function App() {
         {page === 'scanner' && <ScannerPage live={live} onStart={() => void api.botCommand('start')} openToken={openToken} />}
         {page === 'positions' && <PositionsPage live={live} openToken={openToken} />}
         {page === 'feed' && <FeedPage live={live} openToken={openToken} />}
+        {page === 'wallet' && <BotWalletPage />}
         {page === 'history' && <Placeholder icon="📜" title="Verlauf" milestone="M5" text="Abgeschlossene Trades mit Filtern und CSV-Export inklusive EUR-Werten (Steuer)." />}
       </main>
       {tokenMint && <TokenDetailModal mint={tokenMint} onClose={closeToken} />}
