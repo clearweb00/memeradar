@@ -1,6 +1,6 @@
 # MemeRadar – PLAN.md (Meilenstein M0)
 
-Stand: 01.12.2026 · Status: **M0 freigegeben, API-Check live verifiziert**
+Stand: 01.12.2026 · Status: **M0 freigegeben · M1 fertig, wartet auf Freigabe**
 
 > **Wichtig vorab:** Diese App automatisiert hochriskanten Handel. Die
 > Recherche unten zeigt: Die große Mehrheit der Memecoin-Käufer verliert Geld,
@@ -255,7 +255,7 @@ Stand: 01.12.2026 · Status: **M0 freigegeben, API-Check live verifiziert**
 | @solana/kit | 8.6.0 | web3.js v3 ist ein Kit-basierter Rebuild → wir nutzen Kit direkt. |
 | @solana-program/token | 0.18.0 | ATA, Token-Konten schließen (Rent zurückholen) |
 | @solana-program/compute-budget | 0.20.0 | Priority Fee / CU-Limit für eigene Transaktionen |
-| better-sqlite3 | 13.2.0 | `engines: node >=22`. Prebuild für Electron 45 prüfe ich in M1. Fallback: `electron-rebuild` bzw. `node:sqlite`. |
+| ~~better-sqlite3~~ → **`node:sqlite`** | eingebaut | **Abweichung (M1):** Electron 45.5 bringt Node 24.22 mit, dort ist `node:sqlite` enthalten (geprüft). Kein natives npm-Modul, also kein ABI-Rebuild zwischen Node (Tests/VPS) und Electron, und eine Abhängigkeit weniger. Zugriff läuft über die Klasse `Db`, ein Wechsel zurück wäre lokal begrenzt. |
 | lightweight-charts | 5.3.0 | v5-API: Marker über `createSeriesMarkers` |
 | react / react-dom | 19.3.1 | |
 | vite | 8.4.0 | |
@@ -612,7 +612,7 @@ Exit-Orders haben im Rate-Limiter immer Vorrang.
 |---|---|---|
 | **M0** | PLAN.md, API-Check | dieses Dokument, Freigabe durch dich |
 | **M1** | Monorepo-Gerüst, Electron-Shell (Tray, Dark-Mode-Layout DE), Core als utilityProcess, lokale API mit Token, SQLite und Migrationen, Logger mit Redaction, Config (zod), Hauptwallet read-only: SOL und Token-Salden + USD/EUR | Vitest: Redaction, Config, API-Auth. Integrationstest mit gemocktem RPC. `npm audit` ohne High/Critical. Exakt gepinnte Versionen, Lockfile. |
-| **M2** | PumpPortal-Feed (mit Reconnect, *eine* Verbindung), RPC-Feed, Market-/Security-Adapter, Scanner, Hard-Filter, Score, Kostenmodell, PaperExecutor, PositionManager und ExitEngine (nur Paper), RiskGuard | Vitest: **RiskGuard, Filter, Score, Exit-Logik, Paper-Fills**, Rate-Limiter. Contract-Tests gegen gespeicherte echte Antworten. 24 h Paper-Lauf ohne Absturz (bei dir lokal). |
+| **M2** | (Hinweis: Die Cloud-Umgebung, in der entwickelt wird, lässt keine WebSockets durch ihren Proxy. Der PumpPortal-Stream wird dort gegen aufgezeichnete Nachrichten getestet, der Live-Test läuft auf deinem PC.) PumpPortal-Feed (mit Reconnect, *eine* Verbindung), RPC-Feed, Market-/Security-Adapter, Scanner, Hard-Filter, Score, Kostenmodell, PaperExecutor, PositionManager und ExitEngine (nur Paper), RiskGuard | Vitest: **RiskGuard, Filter, Score, Exit-Logik, Paper-Fills**, Rate-Limiter. Contract-Tests gegen gespeicherte echte Antworten. 24 h Paper-Lauf ohne Absturz (bei dir lokal). |
 | **M3** | Charts (Lightweight Charts, Marker, Stop/TP-Linien), Live-Feed mit Solscan-Links, Token-Detail, Positionsliste, Windows-Toasts, optional Telegram | UI-Komponenten-Tests, Screenshot-Prüfung, Toast auf Windows |
 | **M4** | KeyVault (zwei Schichten), Bot-Wallet erzeugen/importieren, TxInspector, Simulation, Jupiter-`/order` + `/execute`, PumpPortal-Local + Sender, Priority Fee, Retry/Failover, Transfer an die Whitelist, Not-Aus. **Mini-Beträge.** | Vitest: Vault (falsches Passwort, Manipulation am Ciphertext), TxInspector (bösartige Tx wird abgelehnt), Idempotenz der Order-Zustände. Ein erster LIVE-Trade nur mit 0,01 SOL und nur nach deinem OK. |
 | **M5** | Analytics (Kennzahlen, Gewinner vs. Verlierer), Replay-Backtest auf gespeicherten Snapshots, Turnier mit Statistik, LIVE-Gate, Vorschläge, CSV-Export mit EUR | Vitest: Metriken gegen Hand-Beispiele, Bootstrap deterministisch per Seed |

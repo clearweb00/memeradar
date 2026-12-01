@@ -1,0 +1,163 @@
+/**
+ * Composition root of the headless core. No Electron imports here, so the same
+ * core runs inside Electron's utilityProcess and as a plain Node process.
+ */
+import { join } from 'node:path';
+import type { Health, Settings } from '@memeradar/shared';
+import { ApiServer } from './api/server.js';
+import { parseConfig, type CoreConfig, type CoreConfigInput } from './infra/config.js';
+import type { FetchFn } from './infra/http.js';
+import { consoleSink, createLogger, FileSink, type Logger, type LogSink } from './infra/logger.js';
+import { SecretsHolder } from './infra/secrets.js';
+import { FxService } from './market/fx.js';
+import { JupiterDataClient } from './market/jupiter.js';
+import { endpointLabel, RpcPool, type RpcEndpoint } from './solana/rpcPool.js';
+import { Db } from './store/db.js';
+import { FxRepo, SettingsRepo, TokenMetaRepo, WalletSnapshotRepo } from './store/repos.js';
+import { MainWalletService } from './wallet/mainWalletService.js';
+import { WalletReader } from './wallet/walletReader.js';
+
+export const CORE_VERSION = '0.1.0';
+
+export interface CoreOptions {
+  config: CoreConfigInput;
+  apiToken: string;
+  secrets?: Record<string, unknown>;
+  /** Test hooks. */
+  fetchFn?: FetchFn;
+  logSinks?: LogSink[];
+  dbPath?: string;
+}
+
+export interface Core {
+  readonly config: CoreConfig;
+  readonly logger: Logger;
+  readonly secrets: SecretsHolder;
+  readonly db: Db;
+  readonly mainWallet: MainWalletService;
+  readonly rpc: RpcPool;
+  start(): Promise<{ port: number }>;
+  stop(): Promise<void>;
+}
+
+export function buildRpcEndpoints(secrets: SecretsHolder, publicRpcUrl: string): { endpoints: RpcEndpoint[]; usingPublic: boolean } {
+  const endpoints: RpcEndpoint[] = [];
+  const primary = secrets.get('rpcPrimaryUrl');
+  const secondary = secrets.get('rpcSecondaryUrl');
+  if (primary) endpoints.push({ url: primary, label: endpointLabel('primär', primary) });
+  if (secondary) endpoints.push({ url: secondary, label: endpointLabel('sekundär', secondary) });
+  const usingPublic = endpoints.length === 0;
+  // Public RPC is always the last resort for READS (never used for sending transactions).
+  endpoints.push({ url: publicRpcUrl, label: endpointLabel('öffentlich', publicRpcUrl) });
+  return { endpoints, usingPublic };
+}
+
+export function createCore(opts: CoreOptions): Core {
+  const config = parseConfig(opts.config);
+  const sinks = opts.logSinks ?? [consoleSink, ...(config.log.toFile ? [new FileSink(join(config.dataDir, 'logs', 'core.log'))] : [])];
+  const logger = createLogger({ level: config.log.level, sinks, bindings: { svc: 'core' } });
+  const secrets = new SecretsHolder();
+  secrets.replaceAll(opts.secrets ?? {});
+
+  const db = new Db(opts.dbPath ?? join(config.dataDir, 'memeradar.sqlite'));
+  const settingsRepo = new SettingsRepo(db);
+  const startedAt = Date.now();
+
+  let rpcSetup = buildRpcEndpoints(secrets, config.endpoints.publicRpcUrl);
+  const rpc = new RpcPool(rpcSetup.endpoints, { logger: logger.child({ mod: 'rpc' }) });
+  const jupiter = new JupiterDataClient({
+    baseUrl: config.endpoints.jupiterBaseUrl,
+    getApiKey: () => secrets.get('jupiterApiKey'),
+    ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+  });
+  const fx = new FxService({
+    url: config.endpoints.ecbDailyUrl,
+    repo: new FxRepo(db),
+    ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
+  });
+  const reader = new WalletReader({
+    rpc,
+    jupiter,
+    fx,
+    tokenMeta: new TokenMetaRepo(db),
+    logger: logger.child({ mod: 'wallet' }),
+    isPublicRpc: () => rpcSetup.usingPublic,
+  });
+  const mainWallet = new MainWalletService({
+    reader,
+    settings: settingsRepo,
+    snapshots: new WalletSnapshotRepo(db),
+    logger: logger.child({ mod: 'main-wallet' }),
+    refreshIntervalMs: config.wallet.refreshIntervalMs,
+    minManualRefreshMs: config.wallet.minManualRefreshMs,
+  });
+
+  const settings = (): Settings => ({
+    mainWalletAddress: mainWallet.address,
+    secrets: secrets.status(),
+    usingPublicRpc: rpcSetup.usingPublic,
+  });
+  const health = (): Health => ({
+    ok: true,
+    version: CORE_VERSION,
+    uptimeS: Math.round((Date.now() - startedAt) / 1000),
+    mode: 'PAPER',
+    state: 'stopped',
+  });
+
+  const api = new ApiServer({
+    host: config.api.host,
+    port: config.api.port,
+    token: opts.apiToken,
+    allowedOrigins: config.api.allowedOrigins,
+    logger: logger.child({ mod: 'api' }),
+    handlers: {
+      health,
+      settings,
+      setMainWallet: async (address) => {
+        mainWallet.setAddress(address);
+        const s = settings();
+        api.broadcast({ type: 'settings', data: s });
+        return s;
+      },
+      mainWallet: async (refresh) => {
+        if (!mainWallet.address) return undefined;
+        if (refresh || !mainWallet.overview) return mainWallet.refresh(refresh);
+        return mainWallet.overview;
+      },
+    },
+  });
+
+  mainWallet.onUpdate((o) => api.broadcast({ type: 'wallet.main', data: o }));
+  secrets.onChange((changed) => {
+    logger.info('secrets updated', { changed });
+    if (changed.includes('rpcPrimaryUrl') || changed.includes('rpcSecondaryUrl')) {
+      rpcSetup = buildRpcEndpoints(secrets, config.endpoints.publicRpcUrl);
+      rpc.setEndpoints(rpcSetup.endpoints);
+    }
+    if (changed.includes('jupiterApiKey')) jupiter.syncLimit();
+    api.broadcast({ type: 'settings', data: settings() });
+    if (mainWallet.address) void mainWallet.refresh(false).catch(() => {});
+  });
+
+  return {
+    config,
+    logger,
+    secrets,
+    db,
+    mainWallet,
+    rpc,
+    async start() {
+      const port = await api.listen();
+      mainWallet.start();
+      logger.info('core started', { port, rpc: rpc.labels, usingPublicRpc: rpcSetup.usingPublic });
+      return { port };
+    },
+    async stop() {
+      mainWallet.stop();
+      await api.close();
+      db.close();
+      logger.info('core stopped');
+    },
+  };
+}

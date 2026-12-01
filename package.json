@@ -1,0 +1,30 @@
+{
+  "name": "memeradar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/core",
+    "apps/desktop"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "npm run build -w @memeradar/shared && npm run build -w @memeradar/core && npm run build -w @memeradar/desktop",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/core --noEmit && tsc -p apps/desktop --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev": "npm run build -w @memeradar/shared && npm run build -w @memeradar/core && npm run dev -w @memeradar/desktop",
+    "core:headless": "node packages/core/dist/main.js",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
+    "audit:all": "npm audit --audit-level=high"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,242 @@
+/**
+ * Local core API: HTTP + WebSocket, bound to 127.0.0.1 only.
+ *
+ * Security:
+ * - Every request needs `Authorization: Bearer <token>` (WebSocket: sub-protocol
+ *   `auth.<token>`, since browsers cannot set headers). Compared in constant time.
+ * - Host header must be loopback (DNS-rebinding protection).
+ * - Origin, if present, must be allow-listed.
+ * - JSON bodies only, max 64 KiB, validated with zod.
+ * - No endpoint ever returns secret values.
+ */
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import {
+  API_PREFIX,
+  SetMainWalletRequestSchema,
+  WS_AUTH_PREFIX,
+  WS_PROTOCOL,
+  type ApiErrorCode,
+  type Health,
+  type Settings,
+  type StreamEvent,
+  type WalletOverview,
+} from '@memeradar/shared';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { Logger } from '../infra/logger.js';
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+export interface ApiHandlers {
+  health(): Health;
+  settings(): Settings;
+  setMainWallet(address: string): Promise<Settings>;
+  mainWallet(refresh: boolean): Promise<WalletOverview | undefined>;
+}
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: ApiErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function generateApiToken(): string {
+  return randomBytes(32).toString('hex');
+}
+
+function tokenMatches(expected: Buffer, provided: string | undefined): boolean {
+  if (!provided) return false;
+  const got = Buffer.from(provided, 'utf8');
+  return got.length === expected.length && timingSafeEqual(got, expected);
+}
+
+const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+export interface ApiServerOptions {
+  host: '127.0.0.1';
+  port: number;
+  token: string;
+  allowedOrigins: string[];
+  handlers: ApiHandlers;
+  logger: Logger;
+}
+
+export class ApiServer {
+  private server: Server;
+  private wss: WebSocketServer;
+  private readonly token: Buffer;
+  private clients = new Set<WebSocket>();
+
+  constructor(private readonly opts: ApiServerOptions) {
+    if (opts.token.length < 32) throw new Error('API token too short');
+    this.token = Buffer.from(opts.token, 'utf8');
+    this.server = createServer((req, res) => void this.handle(req, res));
+    this.wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: MAX_BODY_BYTES,
+      handleProtocols: (protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false),
+    });
+    this.server.on('upgrade', (req, socket, head) => {
+      const reject = (status: number) => {
+        socket.write(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Forbidden'}\r\nConnection: close\r\n\r\n`);
+        socket.destroy();
+      };
+      if (!this.checkHostAndOrigin(req)) return reject(403);
+      if (new URL(req.url ?? '/', 'http://127.0.0.1').pathname !== `${API_PREFIX}/stream`) return reject(403);
+      const protocols = (req.headers['sec-websocket-protocol'] ?? '').split(',').map((p) => p.trim());
+      const auth = protocols.find((p) => p.startsWith(WS_AUTH_PREFIX))?.slice(WS_AUTH_PREFIX.length);
+      if (!protocols.includes(WS_PROTOCOL) || !tokenMatches(this.token, auth)) return reject(401);
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws));
+    });
+  }
+
+  async listen(): Promise<number> {
+    await new Promise<void>((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(this.opts.port, this.opts.host, () => resolve());
+    });
+    return (this.server.address() as AddressInfo).port;
+  }
+
+  async close(): Promise<void> {
+    for (const c of this.clients) c.terminate();
+    this.wss.close();
+    await new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+
+  broadcast(event: StreamEvent): void {
+    const msg = JSON.stringify(event);
+    for (const c of this.clients) if (c.readyState === c.OPEN) c.send(msg);
+  }
+
+  private onConnection(ws: WebSocket): void {
+    this.clients.add(ws);
+    ws.on('close', () => this.clients.delete(ws));
+    ws.on('error', () => this.clients.delete(ws));
+    // Clients only listen; inbound messages are ignored.
+    ws.send(JSON.stringify({ type: 'hello', data: this.opts.handlers.health() } satisfies StreamEvent));
+  }
+
+  private checkHostAndOrigin(req: IncomingMessage): boolean {
+    const host = req.headers.host ?? '';
+    if (!LOOPBACK_HOST.test(host)) return false;
+    const origin = req.headers.origin;
+    if (origin === undefined) return true;
+    return this.opts.allowedOrigins.includes(origin);
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    res.setHeader('cache-control', 'no-store');
+    res.setHeader('x-content-type-options', 'nosniff');
+    const origin = req.headers.origin;
+    if (origin && this.opts.allowedOrigins.includes(origin)) {
+      res.setHeader('access-control-allow-origin', origin);
+      res.setHeader('vary', 'origin');
+    }
+    try {
+      if (!this.checkHostAndOrigin(req)) throw new HttpError(403, 'FORBIDDEN', 'Host/Origin nicht erlaubt');
+      if (req.method === 'OPTIONS') {
+        // CORS preflight for the dev renderer origin; carries no auth by design.
+        res.setHeader('access-control-allow-methods', 'GET, PUT, POST');
+        res.setHeader('access-control-allow-headers', 'authorization, content-type');
+        res.writeHead(204).end();
+        return;
+      }
+      const auth = req.headers.authorization;
+      const provided = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
+      if (!tokenMatches(this.token, provided)) throw new HttpError(401, 'UNAUTHORIZED', 'Nicht autorisiert');
+
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const route = `${req.method} ${url.pathname}`;
+      const h = this.opts.handlers;
+      switch (route) {
+        case `GET ${API_PREFIX}/health`:
+          return this.json(res, 200, h.health());
+        case `GET ${API_PREFIX}/settings`:
+          return this.json(res, 200, h.settings());
+        case `PUT ${API_PREFIX}/settings/main-wallet`: {
+          const body = SetMainWalletRequestSchema.safeParse(await this.readJson(req));
+          if (!body.success) throw new HttpError(400, 'BAD_REQUEST', 'Ungültige Anfrage');
+          return this.json(res, 200, await h.setMainWallet(body.data.address));
+        }
+        case `GET ${API_PREFIX}/wallets/main`: {
+          const overview = await h.mainWallet(url.searchParams.get('refresh') === '1');
+          if (!overview) throw new HttpError(404, 'NO_MAIN_WALLET', 'Keine Hauptwallet hinterlegt');
+          return this.json(res, 200, overview);
+        }
+        default:
+          throw new HttpError(404, 'NOT_FOUND', 'Unbekannter Endpunkt');
+      }
+    } catch (err) {
+      const e =
+        err instanceof HttpError
+          ? err
+          : mapDomainError(err) ?? new HttpError(500, 'INTERNAL', 'Interner Fehler');
+      if (e.status === 500) this.opts.logger.error('api error', { err });
+      else if (e.status >= 502) this.opts.logger.warn('api upstream error', { err });
+      this.json(res, e.status, { error: { code: e.code, message: e.message } });
+    }
+  }
+
+  private json(res: ServerResponse, status: number, body: unknown): void {
+    if (res.headersSent) return;
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(body));
+  }
+
+  private readJson(req: IncomingMessage): Promise<unknown> {
+    if (!(req.headers['content-type'] ?? '').startsWith('application/json')) {
+      return Promise.reject(new HttpError(400, 'BAD_REQUEST', 'Nur JSON erlaubt'));
+    }
+    return new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => {
+        size += c.length;
+        if (size > MAX_BODY_BYTES) {
+          reject(new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Anfrage zu groß'));
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          reject(new HttpError(400, 'BAD_REQUEST', 'Ungültiges JSON'));
+        }
+      });
+      req.on('error', reject);
+    });
+  }
+}
+
+function mapDomainError(err: unknown): HttpError | null {
+  const code = (err as { code?: string } | null)?.code;
+  switch (code) {
+    case 'SECRET_REJECTED':
+      return new HttpError(
+        400,
+        'SECRET_REJECTED',
+        'Das sieht nach einer Seed Phrase oder einem Private Key aus. Bitte NUR die öffentliche Adresse eingeben – die Eingabe wurde verworfen und nicht gespeichert.',
+      );
+    case 'INVALID_ADDRESS':
+      return new HttpError(400, 'INVALID_ADDRESS', 'Keine gültige Solana-Adresse.');
+    case 'NO_MAIN_WALLET':
+      return new HttpError(404, 'NO_MAIN_WALLET', 'Keine Hauptwallet hinterlegt');
+    default:
+      if (err instanceof Error && err.name === 'AllEndpointsFailedError') {
+        return new HttpError(502, 'UPSTREAM_ERROR', 'Kein RPC-Endpunkt erreichbar');
+      }
+      if (err instanceof Error && err.name === 'UpstreamError') {
+        return new HttpError(502, 'UPSTREAM_ERROR', 'Externer Dienst nicht erreichbar');
+      }
+      return null;
+  }
+}
